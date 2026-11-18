@@ -16,19 +16,22 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TERTIB DISIPLIN">
   <meta name="format-detection" content="telephone=no">
-  <link rel="icon" type="image/png" href="icons/favicon.png">
-  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-192.png">
+  <link rel="icon" type="image/png" href="/static/icons/favicon.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icons/icon-192.png">
+
+  <!-- Content-Security-Policy: batasi sumber daya yang boleh dimuat/dieksekusi -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' blob: data:; connect-src 'self' https://script.google.com https://*.googleusercontent.com; frame-src https://drive.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; upgrade-insecure-requests">
 
   <!-- Google Fonts: Plus Jakarta Sans & Outfit -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <!-- Chart.js for Interactive Charts -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Chart.js for Interactive Charts (versi di-pin untuk supply-chain integrity) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 
-  <!-- Feather Icons -->
-  <script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js"></script>
+  <!-- Feather Icons (versi di-pin) -->
+  <script src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.1/dist/feather.min.js"></script>
 
   <link rel="stylesheet" href="style.css?v=2">
 </head>
@@ -40,7 +43,7 @@
 <div class="auth-gate-screen" id="auth-gate-screen">
   <div class="auth-card">
     <div class="auth-header">
-      <img src="icons/logo.png" alt="Logo TERTIB DISIPLIN" class="auth-logo-img">
+      <img src="/static/icons/logo.png" alt="Logo TERTIB DISIPLIN" class="auth-logo-img">
       <h1 class="auth-title">TERTIB DISIPLIN</h1>
       <p class="auth-subtitle">Sistem Kontrol Operasional & Presensi GPS Karyawan</p>
       <div class="auth-badge">
@@ -60,28 +63,15 @@
 
     <!-- FORM 1: LOGIN -->
     <form id="form-auth-login" onsubmit="handleAuthLogin(event)">
-      <!-- Quick Demo Access Banner -->
-      <div class="auth-quick-hint">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <strong style="color:var(--burgundy-primary);">Akun Siap Pakai:</strong>
-          <span style="font-size:10px; color:#64748b;">(Klik untuk isi otomatis)</span>
-        </div>
-        <div class="auth-quick-btns">
-          <button type="button" class="auth-quick-btn" onclick="quickFillLogin('ADM001', 'admin123')" style="width:100%; justify-content:center;">
-            👑 Masuk Cepat: Master Admin (ADM001 / admin123)
-          </button>
-        </div>
-      </div>
-
       <div class="form-group">
         <label class="form-label required">NIP atau Email Terdaftar</label>
-        <input type="text" class="form-control" id="login-identifier" placeholder="Contoh: ADM001 atau admin@tertibdisiplin.com" value="ADM001" required>
+        <input type="text" class="form-control" id="login-identifier" placeholder="Contoh: ADM001 atau admin@tertibdisiplin.com" autocomplete="username" required>
       </div>
 
       <div class="form-group">
         <label class="form-label required">Password atau PIN 6-Digit</label>
         <div style="position:relative;">
-          <input type="password" class="form-control" id="login-password" placeholder="Masukkan password atau PIN akun" value="admin123" required style="padding-right:40px;">
+          <input type="password" class="form-control" id="login-password" placeholder="Masukkan password atau PIN akun" autocomplete="current-password" required style="padding-right:40px;">
           <button type="button" onclick="togglePasswordVisibility('login-password', this)" style="position:absolute; right:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer;">
             <i data-feather="eye" style="width:16px; height:16px;"></i>
           </button>
@@ -149,11 +139,11 @@
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
         <div class="form-group">
           <label class="form-label required">Password Akun</label>
-          <input type="password" class="form-control" id="reg-password" placeholder="Minimal 6 karakter" required>
+          <input type="password" class="form-control" id="reg-password" placeholder="Minimal 8 karakter, huruf & angka" minlength="8" autocomplete="new-password" required>
         </div>
         <div class="form-group">
           <label class="form-label required">PIN 6-Digit (Slip Gaji)</label>
-          <input type="password" class="form-control" id="reg-pincode" placeholder="6 Digit angka (123456)" maxlength="6" pattern="[0-9]{6}" required>
+          <input type="password" class="form-control" id="reg-pincode" placeholder="6 Digit angka unik" maxlength="6" pattern="[0-9]{6}" autocomplete="new-password" required>
         </div>
       </div>
 
@@ -174,7 +164,7 @@
   <aside class="sidebar" id="sidebar" aria-label="Menu navigasi utama">
     <button type="button" class="panel-close-btn" id="btn-close-sidebar" aria-label="Tutup menu" onclick="closeSidebar()">&times;</button>
     <div class="brand-area">
-      <img src="icons/logo.png" alt="Logo TERTIB DISIPLIN" class="brand-logo-img">
+      <img src="/static/icons/logo.png" alt="Logo TERTIB DISIPLIN" class="brand-logo-img">
       <div class="brand-info">
         <h1>TERTIB DISIPLIN</h1>
         <p>Kontrol Operasional</p>
@@ -315,7 +305,7 @@
 
         <!-- User Profile Pill & Dropdown -->
         <div class="user-profile-pill" id="user-profile-btn" onclick="toggleUserSwitchModal()">
-          <img src="icons/logo.png" alt="Avatar" class="user-avatar-circle" id="current-user-avatar">
+          <img src="/static/icons/logo.png" alt="Avatar" class="user-avatar-circle" id="current-user-avatar">
           <div class="user-meta">
             <div class="user-name-label" id="current-user-name">Admin Tertib Disiplin</div>
             <div class="user-role-label" id="current-user-role">Operations Manager (OM)</div>
@@ -1349,7 +1339,7 @@
       <h4 style="font-size:14px; margin-bottom:6px;">Masukkan PIN Keamanan</h4>
       <p style="font-size:12px; color:#64748b; margin-bottom:18px;">Slip gaji bersifat rahasia dan hanya dapat diakses dengan PIN 6 digit pemilik akun.</p>
       <div class="form-group">
-        <input type="password" maxlength="6" class="form-control" id="input-pin-auth" placeholder="Default PIN: 123456" style="text-align:center; font-size:22px; letter-spacing:8px; font-weight:bold;">
+        <input type="password" maxlength="6" class="form-control" id="input-pin-auth" placeholder="PIN 6 Digit" style="text-align:center; font-size:22px; letter-spacing:8px; font-weight:bold;">
       </div>
     </div>
     <div class="modal-footer" style="justify-content:center;">
@@ -1478,6 +1468,8 @@
 
 <!-- Configuration: Google Apps Script Web App URL -->
 <script src="config.js" onerror="this.onerror=null;this.src='/static/config.js';"></script>
+<!-- Security Utilities (XSS sanitization, session management) -->
+<script src="security.js" onerror="this.onerror=null;this.src='/static/security.js';"></script>
 <!-- Main Application Controller -->
 <script src="app.js" onerror="this.onerror=null;this.src='/static/app.js';"></script>
 </body>

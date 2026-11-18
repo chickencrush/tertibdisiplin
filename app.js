@@ -22,6 +22,32 @@ const AppState = {
 };
 
 // ============================================================================
+// SECURITY HELPERS (lihat security.js): sanitasi XSS & manajemen sesi
+// ============================================================================
+const _escHTML = (v) => (window.SecurityUtils ? SecurityUtils.escapeHTML(v) : String(v ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
+
+/** Tandai string sebagai HTML tepercaya agar lolos dari escaping html``. */
+const raw = (s) => { const w = new String(s == null ? '' : s); w.__trusted = true; return w; };
+
+/**
+ * Tagged template literal yang meng-escape SEMUA interpolasi ${...}.
+ * html`<b>${userInput}</b>`      -> aman dari XSS.
+ * html`<div>${raw(otherHtml)}</div>` -> HTML jadi disisipkan apa adanya.
+ */
+const html = (strings, ...values) => {
+  let out = strings[0];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    out += (v && typeof v === 'object' && v.__trusted) ? String(v) : _escHTML(v);
+    out += strings[i + 1];
+  }
+  return out;
+};
+const esc = _escHTML;
+
+// ============================================================================
 // UNIVERSAL API ADAPTER: GOOGLE APPS SCRIPT (SHEETS & DRIVE) + LOCAL FALLBACK
 // ============================================================================
 const originalFetch = window.fetch.bind(window);
@@ -347,7 +373,7 @@ const showToast = (message, type = 'info') => {
   if (type === 'success') icon = '✅';
   if (type === 'error') icon = '❌';
   if (type === 'warning') icon = '⚠️';
-  toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+  toast.innerHTML = html`<span>${icon}</span> <span>${message}</span>`;
   container.appendChild(toast);
   setTimeout(() => {
     toast.style.opacity = '0';
@@ -540,13 +566,13 @@ const syncRegisterDivisions = (type) => {
   const opsDivs = ["SPV", "Head Kitchen", "Head Bar", "Kasir", "Server", "Kitchen", "Bar", "PA", "CS"];
 
   const list = (type === 'Management') ? mgmtDivs : opsDivs;
-  divSelect.innerHTML = list.map(d => `<option value="${d}">${d}</option>`).join('');
+  divSelect.innerHTML = list.map(d => html`<option value="${d}">${d}</option>`).join('');
 };
 
 const populateRegisterOutlets = () => {
   const outSelect = document.getElementById('reg-outlet');
   if (!outSelect || !AppState.outlets || AppState.outlets.length === 0) return;
-  outSelect.innerHTML = AppState.outlets.map(o => `<option value="${o.id}">${o.name}</option>`).join('');
+  outSelect.innerHTML = raw(AppState.outlets.map(o => html`<option value="${o.id}">${o.name}</option>`).join('');
 };
 
 const logoutUser = () => {
@@ -805,10 +831,10 @@ const loadOutlets = async () => {
     const pSelect = document.getElementById('presensi-outlet-select');
     const rSelect = document.getElementById('rep-form-outlet');
     if (pSelect) {
-      pSelect.innerHTML = data.map(o => `<option value="${o.id}">${o.name} (Radius: ${o.radius_meters}m)</option>`).join('');
+      pSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name} (Radius: ${o.radius_meters}m)</option>`).join('');
     }
     if (rSelect) {
-      rSelect.innerHTML = data.map(o => `<option value="${o.id}">${o.name}</option>`).join('');
+      rSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name}</option>`).join('');
     }
 
     renderOutletsTable();
@@ -904,7 +930,7 @@ const populateDivisionDropdowns = () => {
   opsDivs.forEach(d => html += `<option value="${d}">${d}</option>`);
   html += '</optgroup>';
 
-  empDivFilter.innerHTML = html;
+  empDivFilter.innerHTML = raw(html;
 };
 
 // ================= CHARTS INITIALIZATION (MATCHING MOCKUP) =================
@@ -1039,13 +1065,13 @@ const renderDashboardReportsStream = (filterStatus = 'All') => {
       statusIcon = 'check-circle';
     }
 
-    const proofBtn = r.proof_file_url ? `
+    const proofBtn = r.proof_file_url ? html`
       <button class="btn-proof-preview" onclick="openLightbox('${r.proof_file_url}', '${r.title} - ${r.reporter_name}')">
         <i data-feather="image" style="width:12px; height:12px;"></i> Bukti Foto
       </button>
     ` : '';
 
-    return `
+    return html`
       <div class="stream-item-row">
         <img src="https://images.unsplash.com/photo-1534528741775?w=100&auto=format&fit=crop&q=80" class="stream-avatar" alt="Avatar">
         <div class="stream-author-outlet">
@@ -1119,7 +1145,7 @@ const renderStaffRatingsCards = (staffList) => {
     `;
   }).join('');
 
-  if (container) container.innerHTML = html;
+  if (container) container.innerHTML = raw(html;
   if (kpiLeader) kpiLeader.innerHTML = html;
   if (window.feather) feather.replace();
 };
@@ -1150,7 +1176,7 @@ const renderDailyReportBoard = () => {
   document.getElementById('badge-pending-reports').textContent = holdItems.length;
 
   const renderCard = (r) => {
-    const proofTag = r.proof_file_url ? `
+    const proofTag = r.proof_file_url ? html`
       <div style="margin-top:8px;">
         <button class="btn-proof-preview" onclick="openLightbox('${r.proof_file_url}', '${r.title}')">
           <i data-feather="check" style="width:12px; height:12px;"></i> Bukti Terlampir
@@ -1158,7 +1184,7 @@ const renderDailyReportBoard = () => {
       </div>
     ` : '';
 
-    return `
+    return html`
       <div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:14px; box-shadow:var(--shadow-sm);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <span style="font-size:10px; font-weight:700; color:#64748b;">${r.report_number}</span>
@@ -1262,7 +1288,7 @@ const submitDailyReportForm = async (e) => {
 
   // STRICT VALIDATION
   if ((status === 'Hold' || status === 'Selesai') && !proofUrl) {
-    alert(`Status "${status}" WAJIB menyertakan bukti file/foto dokumentasi! Harap upload foto bukti terlebih dahulu.`);
+    alert(html`Status "${status}" WAJIB menyertakan bukti file/foto dokumentasi! Harap upload foto bukti terlebih dahulu.`);
     return;
   }
 
@@ -1295,7 +1321,7 @@ const submitDailyReportForm = async (e) => {
     });
     const result = await res.json();
     if (res.ok) {
-      showToast(`Laporan ${result.report_number} berhasil disimpan dengan status ${status}!`, 'success');
+      showToast(html`Laporan ${result.report_number} berhasil disimpan dengan status ${status}!`, 'success');
       closeModal('modal-report');
       await loadDailyReports();
     } else {
@@ -1333,7 +1359,7 @@ const quickUpdateReportStatus = (reportId, newStatus) => {
 
 const updateReportStatusDirect = async (reportId, status, proofUrl, proofNotes, holdReason) => {
   try {
-    const res = await fetch(`/api/daily-reports/${reportId}/status`, {
+    const res = await fetch(html`/api/daily-reports/${reportId}/status`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1345,7 +1371,7 @@ const updateReportStatusDirect = async (reportId, status, proofUrl, proofNotes, 
     });
     const data = await res.json();
     if (res.ok) {
-      showToast(`Status tugas diubah menjadi ${status}!`, 'success');
+      showToast(html`Status tugas diubah menjadi ${status}!`, 'success');
       await loadDailyReports();
     } else {
       alert(data.detail || 'Gagal mengubah status');
@@ -1437,10 +1463,10 @@ const checkGpsDistance = () => {
 
   if (isValid) {
     banner.className = 'geofence-alert geofence-valid';
-    text.innerHTML = `<strong>Tervalidasi di Lokasi:</strong> ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m) - <strong>Valid Untuk Presensi</strong>`;
+    text.innerHTML = html`<strong>Tervalidasi di Lokasi:</strong> ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m) - <strong>Valid Untuk Presensi</strong>`;
   } else {
     banner.className = 'geofence-alert geofence-invalid';
-    text.innerHTML = `<strong>Di Luar Radius:</strong> Anda berada ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m). <em>Presensi online ditolak kecuali dalam radius outlet.</em>`;
+    text.innerHTML = html`<strong>Di Luar Radius:</strong> Anda berada ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m). <em>Presensi online ditolak kecuali dalam radius outlet.</em>`;
   }
 };
 
@@ -1564,8 +1590,8 @@ const renderEmployeesTable = (list) => {
   if (outletFilter !== 'all') filtered = filtered.filter(e => e.outlet_id === outletFilter);
   if (search) filtered = filtered.filter(e => e.name.toLowerCase().includes(search) || e.nip.toLowerCase().includes(search) || e.role.toLowerCase().includes(search));
 
-  tbody.innerHTML = filtered.slice(0, 100).map(e => {
-    return `
+  tbody.innerHTML = raw(filtered.slice(0, 100).map(e => {
+    return html`
       <tr>
         <td>
           <div style="display:flex; align-items:center; gap:10px;">
@@ -1620,7 +1646,7 @@ const openWageScaleModal = () => {
     { grade: 'Grade 7', range: 'Rp 16.000.000 - Rp 25.000.000', daily: 'Rp 120.000 / hari', pos: 'OM (Operations Manager)' }
   ];
 
-  tbody.innerHTML = scales.map(s => `
+  tbody.innerHTML = raw(scales.map(s => html`
     <tr>
       <td><strong>${s.grade}</strong></td>
       <td style="font-weight:700; color:var(--burgundy-primary);">${s.range}</td>
@@ -1641,8 +1667,8 @@ const renderPayslipsTable = (slips) => {
   const tbody = document.getElementById('payslips-tbody');
   if (!tbody) return;
 
-  tbody.innerHTML = slips.slice(0, 100).map(s => {
-    return `
+  tbody.innerHTML = raw(slips.slice(0, 100).map(s => {
+    return html`
       <tr>
         <td><strong>${s.slip_number}</strong></td>
         <td>
@@ -1720,7 +1746,7 @@ const showPayslipContent = (slipId) => {
   if (!slip) return;
 
   const container = document.getElementById('payslip-modal-content');
-  container.innerHTML = `
+  container.innerHTML = html`
     <div class="payslip-sheet">
       <div class="payslip-header-brand">
         <div class="payslip-company-info">
@@ -1883,7 +1909,7 @@ const renderKpiTable = (stats) => {
   const tbody = document.getElementById('kpi-division-tbody');
   if (!tbody) return;
 
-  tbody.innerHTML = stats.map(s => {
+  tbody.innerHTML = raw(stats.map(s => {
     let badgeClass = 'status-selesai';
     let statusText = 'Sangat Memuaskan';
     if (s.avg_kpi < 85) {
@@ -1891,7 +1917,7 @@ const renderKpiTable = (stats) => {
       statusText = 'Perlu Evaluasi';
     }
 
-    return `
+    return html`
       <tr>
         <td><strong>${s.division}</strong></td>
         <td><span style="font-size:11px; color:${s.type === 'Management' ? 'var(--burgundy-primary)' : '#0284c7'}; font-weight:700;">${s.type}</span></td>
@@ -1927,9 +1953,9 @@ const renderChatMessages = (messages) => {
   const container = document.getElementById('chat-messages-stream');
   if (!container) return;
 
-  container.innerHTML = messages.map(m => {
+  container.innerHTML = raw(messages.map(m => {
     const isMe = m.sender_id === AppState.currentUser.id;
-    return `
+    return html`
       <div class="chat-message-bubble ${isMe ? 'me' : ''}">
         <div class="chat-bubble-content">
           <div class="chat-sender-info">${m.sender_name} (${m.sender_division})</div>
@@ -1986,8 +2012,8 @@ const renderCalendarEvents = (events) => {
   const container = document.getElementById('calendar-events-list');
   if (!container) return;
 
-  container.innerHTML = events.map(ev => {
-    return `
+  container.innerHTML = raw(events.map(ev => {
+    return html`
       <div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:16px; box-shadow:var(--shadow-sm); display:flex; gap:16px; align-items:center;">
         <div style="background:var(--burgundy-soft); color:var(--burgundy-primary); padding:12px; border-radius:12px; text-align:center; min-width:65px;">
           <div style="font-size:18px; font-weight:800;">${ev.date.split('-')[2]}</div>
@@ -2043,8 +2069,8 @@ const renderOutletsTable = () => {
   const tbody = document.getElementById('outlets-table-tbody');
   if (!tbody) return;
 
-  tbody.innerHTML = AppState.outlets.map(o => {
-    return `
+  tbody.innerHTML = raw(AppState.outlets.map(o => {
+    return html`
       <tr>
         <td>
           <strong>${o.name}</strong>
@@ -2146,7 +2172,7 @@ const renderUserSwitchItems = (employees) => {
   const list = document.getElementById('switch-user-list');
   if (!list) return;
 
-  list.innerHTML = employees.slice(0, 40).map(e => `
+  list.innerHTML = raw(employees.slice(0, 40).map(e => html`
     <div style="display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:10px; background:#f8fafc; cursor:pointer;" onclick="selectSwitchUser('${e.id}')">
       <img src="${e.avatar_url}" style="width:36px; height:36px; border-radius:50%; object-fit:cover;">
       <div style="flex:1;">
@@ -2228,7 +2254,7 @@ const loadDatabaseOverview = async () => {
 
     const pathEl = document.getElementById('db-path-display');
     if (pathEl) {
-      pathEl.innerHTML = `Lokasi File Fisik: <code style="background:#f1f5f9; padding:2px 6px; border-radius:4px; font-weight:600; color:var(--burgundy-primary);">${data.db_path}</code>`;
+      pathEl.innerHTML = html`Lokasi File Fisik: <code style="background:#f1f5f9; padding:2px 6px; border-radius:4px; font-weight:600; color:var(--burgundy-primary);">${data.db_path}</code>`;
     }
     const sizeEl = document.getElementById('db-file-size');
     if (sizeEl) sizeEl.textContent = data.file_size_formatted;
@@ -2254,7 +2280,7 @@ const loadDatabaseTableData = async () => {
   const nextBtn = document.getElementById('db-btn-next');
 
   if (!tbody) return;
-  tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#64748b;">⏳ Memuat data tabel <code>${currentTable}</code>...</td></tr>`;
+  tbody.innerHTML = html`<tr><td colspan="10" style="text-align:center; padding:24px; color:#64748b;">⏳ Memuat data tabel <code>${currentTable}</code>...</td></tr>`;
 
   try {
     const url = `/api/database/table-data?table=${encodeURIComponent(currentTable)}&page=${page}&page_size=${pageSize}&search=${encodeURIComponent(search)}`;
@@ -2266,12 +2292,12 @@ const loadDatabaseTableData = async () => {
 
     // Render Table Headers
     if (thead) {
-      thead.innerHTML = `<tr>` + data.columns.map(c => `<th style="white-space:nowrap; background:#f8fafc; color:#475569; padding:10px 14px;">${c}</th>`).join('') + `</tr>`;
+      thead.innerHTML = raw(`<tr>` + data.columns.map(c => html`<th style="white-space:nowrap; background:#f8fafc; color:#475569; padding:10px 14px;">${c}</th>`).join('') + `</tr>`;
     }
 
     // Render Table Rows
     if (data.rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${data.columns.length}" style="text-align:center; padding:24px; color:#94a3b8;">Tidak ada data yang cocok dengan kriteria pencarian.</td></tr>`;
+      tbody.innerHTML = html`<tr><td colspan="${data.columns.length}" style="text-align:center; padding:24px; color:#94a3b8;">Tidak ada data yang cocok dengan kriteria pencarian.</td></tr>`;
     } else {
       tbody.innerHTML = data.rows.map(row => {
         return `<tr>` + data.columns.map(c => {
@@ -2300,7 +2326,7 @@ const loadDatabaseTableData = async () => {
 
   } catch (err) {
     console.error('Error loadDatabaseTableData:', err);
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#ef4444;">❌ Terjadi kesalahan: ${err.message}</td></tr>`;
+    tbody.innerHTML = html`<tr><td colspan="10" style="text-align:center; padding:24px; color:#ef4444;">❌ Terjadi kesalahan: ${err.message}</td></tr>`;
   }
 };
 
