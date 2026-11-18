@@ -572,7 +572,7 @@ const syncRegisterDivisions = (type) => {
 const populateRegisterOutlets = () => {
   const outSelect = document.getElementById('reg-outlet');
   if (!outSelect || !AppState.outlets || AppState.outlets.length === 0) return;
-  outSelect.innerHTML = raw(AppState.outlets.map(o => html`<option value="${o.id}">${o.name}</option>`).join('');
+  outSelect.innerHTML = raw(AppState.outlets.map(o => html`<option value="${o.id}">${o.name}</option>`).join(''));
 };
 
 const logoutUser = () => {
@@ -831,10 +831,10 @@ const loadOutlets = async () => {
     const pSelect = document.getElementById('presensi-outlet-select');
     const rSelect = document.getElementById('rep-form-outlet');
     if (pSelect) {
-      pSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name} (Radius: ${o.radius_meters}m)</option>`).join('');
+      pSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name} (Radius: ${o.radius_meters}m)</option>`).join(''));
     }
     if (rSelect) {
-      rSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name}</option>`).join('');
+      rSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name}</option>`).join(''));
     }
 
     renderOutletsTable();
@@ -930,7 +930,7 @@ const populateDivisionDropdowns = () => {
   opsDivs.forEach(d => html += `<option value="${d}">${d}</option>`);
   html += '</optgroup>';
 
-  empDivFilter.innerHTML = raw(html;
+  empDivFilter.innerHTML = raw(html);
 };
 
 // ================= CHARTS INITIALIZATION (MATCHING MOCKUP) =================
@@ -1145,7 +1145,7 @@ const renderStaffRatingsCards = (staffList) => {
     `;
   }).join('');
 
-  if (container) container.innerHTML = raw(html;
+  if (container) container.innerHTML = raw(html);
   if (kpiLeader) kpiLeader.innerHTML = html;
   if (window.feather) feather.replace();
 };
@@ -1626,7 +1626,7 @@ const renderEmployeesTable = (list) => {
         </td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
 };
 
 const loadEmployeesList = () => {
@@ -1653,7 +1653,7 @@ const openWageScaleModal = () => {
       <td>${s.daily}</td>
       <td>${s.pos}</td>
     </tr>
-  `).join('');
+  `).join(''));
 
   openModal('modal-wage-scale');
 };
@@ -1694,7 +1694,7 @@ const renderPayslipsTable = (slips) => {
         </td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
   if (window.feather) feather.replace();
 };
 
@@ -1927,7 +1927,7 @@ const renderKpiTable = (stats) => {
         <td><span class="status-badge-pill ${badgeClass}">${statusText}</span></td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
 };
 
 // ================= CHAT ROOM INTERNAL =================
@@ -1964,7 +1964,7 @@ const renderChatMessages = (messages) => {
         </div>
       </div>
     `;
-  }).join('');
+  }).join(''));
 
   container.scrollTop = container.scrollHeight;
 };
@@ -2032,7 +2032,7 @@ const renderCalendarEvents = (events) => {
         </button>
       </div>
     `;
-  }).join('');
+  }).join(''));
 
   if (window.feather) feather.replace();
 };
@@ -2092,7 +2092,7 @@ const renderOutletsTable = () => {
         </td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
 };
 
 const promptEditOutletRadius = async (outletId, currentRadius) => {
@@ -2181,7 +2181,7 @@ const renderUserSwitchItems = (employees) => {
       </div>
       <button class="btn-secondary" style="font-size:10.5px; padding:3px 8px;">Ganti</button>
     </div>
-  `).join('');
+  `).join(''));
 };
 
 const filterUserSwitchList = (query) => {
@@ -2292,7 +2292,7 @@ const loadDatabaseTableData = async () => {
 
     // Render Table Headers
     if (thead) {
-      thead.innerHTML = raw(`<tr>` + data.columns.map(c => html`<th style="white-space:nowrap; background:#f8fafc; color:#475569; padding:10px 14px;">${c}</th>`).join('') + `</tr>`;
+      thead.innerHTML = raw(`<tr>` + data.columns.map(c => html`<th style="white-space:nowrap; background:#f8fafc; color:#475569; padding:10px 14px;">${c}</th>`).join('') + `</tr>`);
     }
 
     // Render Table Rows
