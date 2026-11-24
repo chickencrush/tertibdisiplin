@@ -4797,8 +4797,8 @@ window.retryLoadOutlets = async () => {
 // presensi tetap cukup jelas di 480px (wajah + GPS stamp terbaca). Ukuran turun
 // ~50% dari v108h (dari ~80-150KB → ~40-75KB) → upload 2x lebih cepat di 4G/WiFi.
 // Kalau ternyata kualitas kurang, naikkan kembali ke 640/0.7 — tinggal ubah 2 baris ini.
-const TD_SELFIE_MAX_DIM = 480;       // max width/height setelah resize (v108h: 640, v108n: 480)
-const TD_SELFIE_JPEG_QUALITY = 0.6;  // kualitas JPEG (v108h: 0.7, v108n: 0.6)
+const TD_SELFIE_MAX_DIM = 400;       // max width/height setelah resize (v108n: 480, v109f: 400 — turunkan utk percepat upload)
+const TD_SELFIE_JPEG_QUALITY = 0.5;  // kualitas JPEG (v108n: 0.6, v109f: 0.5 — target 30-60KB, cukup utk verifikasi wajah)
 
 // tdCompressSelfie_(dataUrl) → string dataUrl terkompresi
 // Input: data URL JPEG dari canvas.toDataURL (apa pun dimensinya)
@@ -4809,7 +4809,7 @@ const tdCompressSelfie_ = (dataUrl) => {
   if (!dataUrl || typeof dataUrl !== 'string') return dataUrl;
   // Kalau sudah kecil (mis. test/debug), skip kompresi
   // Base64 length ~ ukuran byte × 1.33. 150KB ≈ 200.000 char.
-  if (dataUrl.length < 200000) return dataUrl;
+  if (dataUrl.length < 40000) return dataUrl;
   try {
     const img = new Image();
     // Pakai sync XHR untuk load data URL (cepat, tidak butuh network)
@@ -4833,7 +4833,7 @@ const tdCompressSelfie_ = (dataUrl) => {
 // akan dikirim di submitAttendanceCheckIn (yang async).
 const tdCompressSelfieAsync_ = (dataUrl) => new Promise((resolve) => {
   if (!dataUrl || typeof dataUrl !== 'string') return resolve(dataUrl);
-  if (dataUrl.length < 200000) return resolve(dataUrl);  // sudah kecil
+  if (dataUrl.length < 40000) return resolve(dataUrl);  // sudah kecil
   try {
     const img = new Image();
     img.onload = () => {
@@ -5246,11 +5246,12 @@ window.submitAttendanceCheckIn = async () => {
     return;
   }
 
-  // v108h: Kompresi selfie sebelum kirim (resize max 640px + kualitas 0.7).
-  // captureSelfieSnapshot sudah resize di canvas asli, tapi captureSelfieViaNativeCamera
-  // bisa menghasilkan file lebih besar (800px). Kompresi di sini memastikan semua
-  // selfie <200KB sebelum upload → menghemat 5-10x waktu upload + Drive sync.
-  if (selfieBase64.length >= 200000) {
+  // v109f: SELALU kompres selfie sebelum kirim (sebelumnya threshold 200KB — banyak
+  // foto 80-200KB lewat tanpa kompresi). Sekarang kompres semua foto >40KB.
+  // Target akhir: 30-60KB (400px @ JPEG 0.5) — cukup untuk verifikasi wajah,
+  // hemat 3-5x waktu upload + Drive sync. Kompresi di client ~200-400ms (cepat
+  // dibanding upload 150KB vs 50KB via base64 JSON ke Apps Script).
+  if (selfieBase64.length >= 40000) {
     window.tdShowPresensiProgress_('compress', 'Mengompresi foto selfie...');
     selfieBase64 = await tdCompressSelfieAsync_(selfieBase64);
   }
@@ -5473,8 +5474,8 @@ window.submitAttendanceCheckOut = async () => {
     return;
   }
 
-  // v108h: Kompresi selfie sebelum kirim (sama seperti check-in).
-  if (selfieBase64.length >= 200000) {
+  // v109f: Kompresi selfie sebelum kirim (sama seperti check-in). Threshold 40KB.
+  if (selfieBase64.length >= 40000) {
     window.tdShowPresensiProgress_('compress', 'Mengompresi foto selfie...');
     selfieBase64 = await tdCompressSelfieAsync_(selfieBase64);
   }
