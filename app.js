@@ -5305,7 +5305,8 @@ window.submitAttendanceCheckIn = async () => {
           outlet_id: outletId, date: new Date().toISOString().slice(0, 10),
           shift_name: shiftName, check_in_time: data.check_in_time, check_out_time: '',
           status: data.attendance_status, late_minutes: data.late_minutes || 0,
-          selfie_url: data.selfie_url || '', distance_meters: data.distance_meters || 0,
+          selfie_url: data.selfie_url || '',  // v109g: bisa 'pending:xxx' — trigger upload background
+          distance_meters: data.distance_meters || 0,
           in_radius: true
         };
         if (!AppState.attendanceLogs) AppState.attendanceLogs = [];
