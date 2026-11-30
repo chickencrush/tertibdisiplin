@@ -33,6 +33,23 @@ const PPT_DIVISIONS = [
 
 // Isi checkbox divisi ke panel. Dipanggil saat user buka view daily-report.
 function loadPptDivisionCheckboxes() {
+  // v110.1: Gate — panel PPT hanya untuk admin (SUPER ADMIN atau divisi PCD).
+  // Pakai isDashboardAdmin() dari app.js (sudah ada, definisi: isSuperAdminUser || division==='PCD').
+  // Non-admin: sembunyikan panel sepenuhnya + skip render checkbox.
+  const panel = document.querySelector('#view-daily-report .modern-card:last-of-type');
+  // Cari panel PPT secara eksplisit (lebih robust daripada :last-of-type)
+  const pptPanel = document.getElementById('ppt-download-btn')?.closest('.modern-card');
+  const target = pptPanel || panel;
+
+  const isDashboardAdmin = (typeof window.isDashboardAdmin === 'function')
+    ? window.isDashboardAdmin()
+    : (AppState?.currentUser && (String(AppState.currentUser.role || '').toUpperCase() === 'SUPER ADMIN' || AppState.currentUser.division === 'PCD'));
+
+  if (target) {
+    target.style.display = isDashboardAdmin ? '' : 'none';
+  }
+  if (!isDashboardAdmin) return;  // skip render checkbox untuk non-admin
+
   const container = document.getElementById('ppt-division-checkboxes');
   if (!container) return;
   // Hindari duplikasi render
@@ -103,30 +120,52 @@ async function downloadDailyReportPpt() {
     const container = document.getElementById('ppt-division-checkboxes');
     const selectedDivs = Array.from(container.querySelectorAll('input[type="checkbox"]:checked')).map((cb) => cb.value);
 
-    // Build query string
-    const params = new URLSearchParams();
-    params.set('start_date', startDate);
-    params.set('end_date', endDate);
-    if (selectedDivs.length > 0) params.set('divisions', selectedDivs.join(','));
+    // v110.1: api-client.js me-rewrite SEMUA fetch ke POST Apps Script, jadi
+    // kirim POST + body JSON (bukan GET + query string). Server baca dari ctx.body.
+    const reqBody = {
+      start_date: startDate,
+      end_date: endDate
+    };
+    if (selectedDivs.length > 0) reqBody.divisions = selectedDivs;
 
     if (status) status.textContent = '⏳ Mengambil data dari server...';
     // fetchWithRetry return { res, data } — bukan Response langsung.
-    const { res, data } = await fetchWithRetry(`/api/reports/daily-ppt?${params.toString()}`, { method: 'GET' });
+    const { res, data } = await fetchWithRetry('/api/reports/daily-ppt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(reqBody)
+    });
     if (!res.ok) {
-      const errMsg = (data && (data.message || data.error)) || `Server error (${res.status})`;
+      const errMsg = (data && (data.message || data.error || data.detail)) || `Server error (${res.status})`;
       throw new Error(errMsg);
     }
     const payload = data;  // sudah di-parse JSON oleh fetchWithRetry
 
+    // v110.2: Debug info — tampilkan distribusi raw per divisi supaya user bisa
+    // konfirmasi apakah memang hanya 1 divisi yg punya laporan di rentang tsb.
+    const rawByDiv = payload.meta?.raw_by_division || {};
+    const reqDivCount = payload.meta?.divisions_requested_count || 0;
+    const rawEntries = Object.entries(rawByDiv).sort((a, b) => b[1] - a[1]);
+
     if (!payload || !payload.rows || payload.rows.length === 0) {
-      if (status) { status.textContent = '⚠️ Tidak ada laporan pada rentang tanggal/divisi tersebut.'; status.style.color = '#dc2626'; }
+      let msg = '⚠️ Tidak ada laporan pada rentang tanggal/divisi tersebut.';
+      if (rawEntries.length > 0) {
+        msg += ` Distribusi laporan di rentang ini (semua divisi): ${rawEntries.map(e => e[0] + '=' + e[1]).join(', ')}.`;
+      }
+      if (status) { status.textContent = msg; status.style.color = '#dc2626'; }
       return;
     }
 
     if (status) status.textContent = `📊 Menggenerate PPT (${payload.rows.length} laporan)...`;
     await generatePptxFile(payload);
 
-    if (status) { status.textContent = `✅ PPT berhasil diunduh (${payload.rows.length} laporan).`; status.style.color = '#065f46'; }
+    // v110.2: Pesan sukses + info divisi yang muncul (transparansi)
+    const includedDivs = [...new Set(payload.rows.map(r => r.division))];
+    let successMsg = `✅ PPT berhasil diunduh (${payload.rows.length} laporan dari ${includedDivs.length} divisi: ${includedDivs.join(', ')}).`;
+    if (reqDivCount > 0 && includedDivs.length < reqDivCount) {
+      successMsg += ` Anda memilih ${reqDivCount} divisi, tapi hanya ${includedDivs.length} yang punya laporan di rentang ini. Distribusi semua divisi: ${rawEntries.map(e => e[0] + '=' + e[1]).join(', ')}.`;
+    }
+    if (status) { status.textContent = successMsg; status.style.color = '#065f46'; }
   } catch (err) {
     console.error('v110: downloadDailyReportPpt error:', err);
     if (status) { status.textContent = '❌ ' + (err.message || 'Gagal generate PPT.'); status.style.color = '#dc2626'; }
