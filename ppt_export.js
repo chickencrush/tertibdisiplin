@@ -110,22 +110,23 @@ async function downloadDailyReportPpt() {
     if (selectedDivs.length > 0) params.set('divisions', selectedDivs.join(','));
 
     if (status) status.textContent = '⏳ Mengambil data dari server...';
-    const res = await fetchWithRetry(`/api/reports/daily-ppt?${params.toString()}`, { method: 'GET' });
+    // fetchWithRetry return { res, data } — bukan Response langsung.
+    const { res, data } = await fetchWithRetry(`/api/reports/daily-ppt?${params.toString()}`, { method: 'GET' });
     if (!res.ok) {
-      const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.message || `Server error (${res.status})`);
+      const errMsg = (data && (data.message || data.error)) || `Server error (${res.status})`;
+      throw new Error(errMsg);
     }
-    const data = await res.json();
+    const payload = data;  // sudah di-parse JSON oleh fetchWithRetry
 
-    if (!data || !data.rows || data.rows.length === 0) {
+    if (!payload || !payload.rows || payload.rows.length === 0) {
       if (status) { status.textContent = '⚠️ Tidak ada laporan pada rentang tanggal/divisi tersebut.'; status.style.color = '#dc2626'; }
       return;
     }
 
-    if (status) status.textContent = `📊 Menggenerate PPT (${data.rows.length} laporan)...`;
-    await generatePptxFile(data);
+    if (status) status.textContent = `📊 Menggenerate PPT (${payload.rows.length} laporan)...`;
+    await generatePptxFile(payload);
 
-    if (status) { status.textContent = `✅ PPT berhasil diunduh (${data.rows.length} laporan).`; status.style.color = '#065f46'; }
+    if (status) { status.textContent = `✅ PPT berhasil diunduh (${payload.rows.length} laporan).`; status.style.color = '#065f46'; }
   } catch (err) {
     console.error('v110: downloadDailyReportPpt error:', err);
     if (status) { status.textContent = '❌ ' + (err.message || 'Gagal generate PPT.'); status.style.color = '#dc2626'; }
