@@ -6198,21 +6198,32 @@ window.updateLateArrivalUI = () => {
   const btnLateCard = document.getElementById('btn-late-arrival-card');
   const statusBoxCard = document.getElementById('late-arrival-status-box-card');
   if (!btnLate) return;
-  if (!isManagementUser_(AppState.currentUser)) {
+  // v110.3: Diagnostik — log alasan kenapa tombol tidak muncul (buka Console F12).
+  const u = AppState.currentUser || {};
+  const isMgmt = isManagementUser_(u);
+  const shiftSelect = document.getElementById('presensi-shift-select');
+  const selectedShift = shiftSelect ? shiftSelect.value : '';
+  const checkedIn = selectedShift ? hasCheckedInToday_(selectedShift) : false;
+  if (!isMgmt) {
+    console.log('[LateArrival] tombol di-hide: user bukan Management (divisi=' + u.division + '). Izin telat hanya untuk Management per design backend (h_lateArrivalCreate_).');
     btnLate.style.display = 'none';
     if (btnLateCard) btnLateCard.style.display = 'none';
     if (statusBox) { statusBox.style.display = 'none'; statusBox.innerHTML = ''; }
     if (statusBoxCard) { statusBoxCard.style.display = 'none'; statusBoxCard.innerHTML = ''; }
     return;
   }
-  const shiftSelect = document.getElementById('presensi-shift-select');
-  const selectedShift = shiftSelect ? shiftSelect.value : '';
   if (!selectedShift) {
+    console.log('[LateArrival] tombol di-hide: shift belum dipilih. populateShiftOptions akan auto-select shift pertama — kalau pesan ini muncul berarti dropdown shift kosong (cek AppState.shifts / divisi user).');
     btnLate.style.display = 'none';
     if (btnLateCard) btnLateCard.style.display = 'none';
     if (statusBox) { statusBox.style.display = 'none'; statusBox.innerHTML = ''; }
     if (statusBoxCard) { statusBoxCard.style.display = 'none'; statusBoxCard.innerHTML = ''; }
     return;
+  }
+  if (checkedIn) {
+    console.log('[LateArrival] tombol di-hide: user sudah check-in untuk shift ' + selectedShift + ' hari ini (tidak bisa ajukan retroaktif).');
+  } else {
+    console.log('[LateArrival] tombol DIKETAHUI — user Management, shift=' + selectedShift + ', belum check-in. Tombol harus tampil.');
   }
   if (hasCheckedInToday_(selectedShift)) {
     btnLate.style.display = 'none';
