@@ -6678,10 +6678,18 @@ const renderAttendanceTable = (logs) => {
       checkOutDisplay = '<span style="color:#94a3b8; font-style:italic;">⏳ belum pulang</span>';
     }
 
+    // v109g.2: guard foto selfie — jangan render <img> rusak kalau URL masih
+    // 'pending:xxx' (antrian upload background) atau '[foto hilang - ...]'.
+    const _su = String(l.selfie_url || '');
+    const _suOk = _su.indexOf('https://drive.google.com/') === 0;
+    const selfieCellHtml = _suOk
+      ? `<img src="${_su}" style="width:40px; height:40px; border-radius:10px; object-fit:cover; cursor:pointer;" onclick="openLightbox('${_su}', 'Selfie Presensi: ${l.employee_name}')">`
+      : `<div title="${_su.indexOf('pending:') === 0 ? 'Foto sedang diproses server (maks ~1 menit)' : 'Foto tidak tersedia'}" style="width:40px; height:40px; border-radius:10px; background:#e2e8f0; display:flex; align-items:center; justify-content:center; font-size:18px;">${_su.indexOf('pending:') === 0 ? '⏳' : '👤'}</div>`;
+
     return `
       <tr>
         <td>
-          <img src="${l.selfie_url}" style="width:40px; height:40px; border-radius:10px; object-fit:cover; cursor:pointer;" onclick="openLightbox('${l.selfie_url}', 'Selfie Presensi: ${l.employee_name}')">
+          ${selfieCellHtml}
         </td>
         <td>
           <strong>${l.employee_name}</strong>
