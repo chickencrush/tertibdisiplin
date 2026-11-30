@@ -1930,6 +1930,11 @@ const switchView = (viewName) => {
       // Data sudah ada — hanya render (cache check di dalam)
       renderDailyReportBoard && renderDailyReportBoard();
     }
+    // v110: Init panel download PPT (isi checkbox divisi + default tanggal).
+    // Guard: panggil hanya kalau fungsi tersedia (isolasi penuh, tidak ganggu fitur lama).
+    if (typeof window.loadPptDivisionCheckboxes === 'function') {
+      try { window.loadPptDivisionCheckboxes(); window.initPptDateDefaults(); } catch (e) { /* abaikan */ }
+    }
   } else if (viewName === 'payroll' && !isSameView) {
     // v100.34: Lazy load payslips saat buka view Payroll (sebelumnya load di awal)
     stopCamera();
