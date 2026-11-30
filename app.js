@@ -1855,6 +1855,15 @@ const switchView = (viewName) => {
     setFaceStatus && setFaceStatus('idle', 'Tekan "Buka Kamera" atau deteksi GPS dulu');
     // Pastikan dropdown shift sesuai divisi user (jaga-jaga kalau populate belum jalan)
     window.populateShiftOptions && window.populateShiftOptions();
+    // v110.2: KEMBALIKAN tombol Ijin Berangkat Telat — panggil updateLateArrivalUI
+    // LANGSUNG setelah populateShiftOptions (instan, tanpa tunggu fetch sub-requests).
+    // populateShiftOptions auto-select shift pertama (line ~875), jadi selectedShift
+    // tidak kosong → tombol harus tampil instan untuk user Management yang belum check-in.
+    // Sebelumnya hanya loadAttendanceLogs({includeSubRequests:true}) yg trigger update,
+    // tapi itu async + butuh fetch → tombol tetap display:none sampai fetch selesai.
+    if (window.updateLateArrivalUI) {
+      try { window.updateLateArrivalUI(); } catch (e) { /* abaikan */ }
+    }
     if (!AppState.gpsOk && !AppState.gpsLoading) {
       window.detectDeviceGPS && window.detectDeviceGPS();
     }
