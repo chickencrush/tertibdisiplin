@@ -23,6 +23,9 @@
   <!-- Chart.js for Interactive Charts -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
+  <!-- v110: PptxGenJS untuk generate file PPTX di browser (panel download daily report) -->
+  <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.min.js"></script>
+
   <!-- Feather Icons -->
   <script src="https://cdn.jsdelivr.net/npm/feather-icons/dist/feather.min.js"></script>
 
@@ -859,6 +862,51 @@
             </div>
           </div>
         </div>
+
+        <!-- v110: PANEL DOWNLOAD PPT DAILY REPORT (terisolasi, tidak ganggu fitur existing) -->
+        <div class="modern-card" style="margin-top:20px; border-left:4px solid var(--burgundy-primary);">
+          <div class="card-title-row" style="margin-bottom:14px;">
+            <div>
+              <h3 style="display:flex; align-items:center; gap:8px;">
+                <i data-feather="download" style="width:20px; height:20px; color:var(--burgundy-primary);"></i>
+                Download Presentasi PPT Daily Report
+              </h3>
+              <p style="font-size:12px; color:#64748b;">Export laporan harian ke file PowerPoint (.pptx) siap presentasi. Pilih rentang tanggal dan divisi yang ingin diunduh.</p>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:14px;">
+            <div>
+              <label style="font-size:12px; font-weight:600; color:#475569; display:block; margin-bottom:6px;">Tanggal Mulai</label>
+              <input type="date" id="ppt-start-date" style="width:100%; padding:9px 11px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;" />
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:600; color:#475569; display:block; margin-bottom:6px;">Tanggal Selesai</label>
+              <input type="date" id="ppt-end-date" style="width:100%; padding:9px 11px; border:1px solid #cbd5e1; border-radius:8px; font-size:13px;" />
+            </div>
+          </div>
+
+          <div style="margin-bottom:14px;">
+            <label style="font-size:12px; font-weight:600; color:#475569; display:block; margin-bottom:6px;">
+              Pilih Divisi <span style="font-weight:400; color:#94a3b8;">(bisa pilih banyak — kosongkan untuk semua divisi)</span>
+            </label>
+            <div id="ppt-division-checkboxes" style="border:1px solid #e2e8f0; border-radius:8px; padding:10px; max-height:160px; overflow-y:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:6px; background:#f8fafc;">
+              <!-- Checkbox diisi dinamis oleh JS (loadPptDivisionCheckboxes) -->
+            </div>
+            <div style="display:flex; gap:8px; margin-top:8px;">
+              <button type="button" class="btn-secondary" style="padding:5px 12px; font-size:11px;" onclick="pptSelectAllDivisions(true)">Pilih Semua</button>
+              <button type="button" class="btn-secondary" style="padding:5px 12px; font-size:11px;" onclick="pptSelectAllDivisions(false)">Kosongkan</button>
+            </div>
+          </div>
+
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <button id="ppt-download-btn" class="btn-primary" style="padding:10px 18px; font-size:13px; font-weight:700;" onclick="downloadDailyReportPpt()">
+              <i data-feather="file-text" style="width:15px; height:15px;"></i> Generate & Download PPT
+            </button>
+            <span id="ppt-status" style="font-size:12px; color:#64748b;"></span>
+          </div>
+        </div>
+        <!-- /v110: PANEL DOWNLOAD PPT -->
       </section>
 
       <!-- VIEW 4: DATABASE KARYAWAN & SKALA UPAH PERMENAKER 1/2017 -->
@@ -3228,6 +3276,7 @@
 
 <script src="./config.js"></script>
 <script src="./api-client.js"></script>
+<script src="./ppt_export.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>
