@@ -2720,6 +2720,12 @@ const initMockupCharts = () => {
 // v111: isDashboardAdmin sekarang include role ADMIN (bisa lihat semua daily report + PPT panel).
 const isDashboardAdmin = (user = AppState.currentUser) => !!user && (isSuperAdminUser(user) || isAdminUser(user) || user.division === 'PCD');
 
+// v111: canApproveRequests — HANYA PCD & Super Admin. ADMIN Dikecualikan (tidak bisa approval).
+// Dipakai utk gate kartu "Antrian Approval" & "Izin/Cuti Hari Ini" di dashboard, karena
+// backend requireSuperAdmin_ membatasi endpoint approval ke Super Admin saja (ADMIN di-block).
+// ADMIN tetap dapat akses daily report + PPT panel via isDashboardAdmin, tapi bukan approval.
+const canApproveRequests = (user = AppState.currentUser) => !!user && (isSuperAdminUser(user) || user.division === 'PCD');
+
 // Update stat cards berdasarkan data user (pribadi untuk non-admin, semua untuk admin)
 const updateDashboardStats = () => {
   if (!AppState.currentUser) return;
@@ -2797,7 +2803,7 @@ const updateDashboardStats = () => {
 // v95: ANTRIAN APPROVAL TERPUSAT — Dashboard PCD & Super Admin
 // ============================================================================
 // Fetch /api/admin/approval-queue (aggregate leaves + early-checkout + late-arrival + attendance review).
-// Tampilkan kartu #dashboard-approval-queue-card hanya utk PCD & Super Admin (isDashboardAdmin).
+// Tampilkan kartu #dashboard-approval-queue-card hanya utk PCD & Super Admin (canApproveRequests, v111).
 // Approve/Reject langsung dari kartu — panggil endpoint masing-masing.
 
 
@@ -2991,8 +2997,8 @@ window.switchLeaveTodayFilter = (filter) => {
 window.loadLeaveToday = async () => {
   const card = document.getElementById('dashboard-leave-today-card');
   if (!card) return;
-  // Hanya tampil utk admin & super admin
-  if (!isDashboardAdmin(AppState.currentUser)) {
+  // v111: Hanya tampil utk PCD & Super Admin (canApproveRequests). ADMIN tidak bisa approval.
+  if (!canApproveRequests(AppState.currentUser)) {
     card.style.display = 'none';
     return;
   }
@@ -3024,8 +3030,8 @@ AppState.__approvalQueue = { counts: {}, items: [], filter: 'all' };
 window.loadApprovalQueue = async () => {
   const card = document.getElementById('dashboard-approval-queue-card');
   if (!card) return;
-  // Hanya tampil utk PCD & Super Admin
-  if (!isDashboardAdmin(AppState.currentUser)) {
+  // v111: Hanya tampil utk PCD & Super Admin (canApproveRequests). ADMIN tidak bisa approval.
+  if (!canApproveRequests(AppState.currentUser)) {
     card.style.display = 'none';
     return;
   }
