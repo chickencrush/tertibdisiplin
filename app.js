@@ -10547,11 +10547,14 @@ const renderSaUsers = (filterText = '') => {
   }
   tbody.innerHTML = list.map(e => {
     const isSA = e.is_super_admin;
+    const isAdminRole = String(e.role || '').toUpperCase() === ADMIN_ROLE;  // v111
     const isMe = me && e.id === me.id;
     const inactive = e.account_status === 'Nonaktif';
     const roleBadge = isSA
       ? '<span class="card-badge-tag" style="background:linear-gradient(135deg,#fef3c7,#fde68a); color:#92400e; font-weight:800;">🛡️ SUPER ADMIN</span>'
-      : `<span style="font-size:12px;">${escapeHtml(e.role || '-')}</span>`;
+      : isAdminRole
+        ? '<span class="card-badge-tag" style="background:linear-gradient(135deg,#dbeafe,#bfdbfe); color:#1e40af; font-weight:800;">📋 ADMIN</span>'  // v111
+        : `<span style="font-size:12px;">${escapeHtml(e.role || '-')}</span>`;
     return `
       <tr style="${inactive ? 'opacity:.6;' : ''}">
         <td>
@@ -10611,8 +10614,13 @@ window.saSyncRoleField = () => {
   const superSel = document.getElementById('sa-user-superrole');
   const roleInput = document.getElementById('sa-user-role');
   if (!superSel || !roleInput) return;
+  // v111: handle opsi ADMIN (sama dgn SUPER ADMIN — readonly & auto-isi)
   if (superSel.value === SUPER_ADMIN_ROLE) {
     roleInput.value = SUPER_ADMIN_ROLE;
+    roleInput.readOnly = true;
+    roleInput.style.background = '#fef3c7';
+  } else if (superSel.value === ADMIN_ROLE) {
+    roleInput.value = ADMIN_ROLE;
     roleInput.readOnly = true;
     roleInput.style.background = '#fef3c7';
   } else {
@@ -10675,7 +10683,9 @@ window.openSaEditUser = (userId) => {
     divSel.value = emp.division;
   }
   const superSel = document.getElementById('sa-user-superrole');
-  if (superSel) superSel.value = emp.is_super_admin ? SUPER_ADMIN_ROLE : '';
+  // v111: deteksi role ADMIN juga (bukan hanya SUPER ADMIN via is_super_admin flag).
+  const empRoleNorm2 = String(emp.role || '').toUpperCase();
+  if (superSel) superSel.value = emp.is_super_admin ? SUPER_ADMIN_ROLE : (empRoleNorm2 === ADMIN_ROLE ? ADMIN_ROLE : '');
   setVal('sa-user-role', emp.role);
   window.saSyncRoleField && window.saSyncRoleField();
   populateSaOutlets(emp.outlet_id);
@@ -10789,7 +10799,11 @@ window.submitSaUser = async (e) => {
   const mode = getVal('sa-user-mode');
   const userId = getVal('sa-user-id');
   const btn = document.getElementById('btn-sa-user-save');
-  const roleVal = getVal('sa-user-superrole') === SUPER_ADMIN_ROLE ? SUPER_ADMIN_ROLE : getVal('sa-user-role');
+  // v111: kirim role ADMIN kalau dipilih di dropdown superrole (selain SUPER ADMIN).
+  const saSuperroleVal = getVal('sa-user-superrole');
+  const roleVal = saSuperroleVal === SUPER_ADMIN_ROLE ? SUPER_ADMIN_ROLE
+                : saSuperroleVal === ADMIN_ROLE ? ADMIN_ROLE
+                : getVal('sa-user-role');
 
   const body = {
     name: getVal('sa-user-name'),
