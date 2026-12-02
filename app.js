@@ -22,11 +22,67 @@ const AppState = {
 };
 
 // ============================================================================
+// SECURITY HELPERS (lihat security.js): sanitasi XSS & manajemen sesi
+// ============================================================================
+const _escHTML = (v) => (window.SecurityUtils ? SecurityUtils.escapeHTML(v) : String(v ?? '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
+
+/** Tandai string sebagai HTML tepercaya agar lolos dari escaping html``. */
+const raw = (s) => { const w = new String(s == null ? '' : s); w.__trusted = true; return w; };
+
+/**
+ * Tagged template literal yang meng-escape SEMUA interpolasi ${...}.
+ * html`<b>${userInput}</b>`      -> aman dari XSS.
+ * html`<div>${raw(otherHtml)}</div>` -> HTML jadi disisipkan apa adanya.
+ */
+const html = (strings, ...values) => {
+  let out = strings[0];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    out += (v && typeof v === 'object' && v.__trusted) ? String(v) : _escHTML(v);
+    out += strings[i + 1];
+  }
+  return out;
+};
+const esc = _escHTML;
+
+/**
+ * Escape nilai untuk disisipkan di dalam string literal JS pada atribut
+ * onclick="..." (mitigasi JavaScript injection via data dinamis).
+ * Batasi panjang agar tidak ada DoS lewat data ekstrem.
+ */
+const jsAttr = (v) => String(v ?? '').slice(0, 200)
+  .replace(/\\/g, '\\\\')
+  .replace(/'/g, "\\'")
+  .replace(/"/g, '&quot;')
+  .replace(/</g, '\\u003c')
+  .replace(/>/g, '\\u003e')
+  .replace(/\n/g, '\\n')
+  .replace(/\r/g, '');
+
+/** Sanitasi URL gambar: hanya http(s), data:image, atau path relatif. Blokir javascript:. */
+const safeImageSrc = (u) => {
+  const s = String(u ?? '').trim();
+  if (!s) return '';
+  if (/^(https?:\/\/|\/|\.{1,2}\/)/i.test(s)) return s;
+  if (/^data:image\/(png|jpe?g|webp|gif);/i.test(s)) return s;
+  return '';
+};
+
+// ============================================================================
 // UNIVERSAL API ADAPTER: GOOGLE APPS SCRIPT (SHEETS & DRIVE) + LOCAL FALLBACK
 // ============================================================================
 const originalFetch = window.fetch.bind(window);
 
 window.fetch = async function(url, options = {}) {
+  // SECURITY: tempelkan token sesi (Bearer) ke SEMUA request /api/* sehingga
+  // backend Apps Script dapat melakukan validasi sesi & role server-side.
+  if (typeof url === 'string' && url.startsWith('/api/') && window.SecurityUtils) {
+    options = Object.assign({}, options);
+    options.headers = SecurityUtils.SessionManager.authHeaders(options.headers || {});
+  }
+
   // Gunakan fetch lokal biasa jika URL bukan API atau konfigurasi Google Apps Script belum diset
   if (!window.APP_CONFIG || !window.APP_CONFIG.isGoogleBackendActive || typeof url !== 'string' || !url.startsWith('/api/')) {
     return originalFetch(url, options);
@@ -311,10 +367,21 @@ window.fetch = async function(url, options = {}) {
       }, 200);
     }
     if (url === '/api/database/reset' && method === 'POST') {
+      // SECURITY: reset database adalah aksi destruktif. Wajib sesi aktif
+      // DAN role admin/management — ditolak total di sisi klien jika tidak memenuhi.
+      const session = window.SecurityUtils ? SecurityUtils.SessionManager.get() : null;
+      const user = session && session.user;
+      const isPrivileged = user && (user.role === 'Admin' || user.type === 'Management');
+      if (!session || !isPrivileged) {
+        return makeJsonResponse({ detail: 'Akses ditolak: sesi tidak valid atau bukan akun Admin/Management.' }, 403);
+      }
       const gasRes = await originalFetch(gasUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'resetCleanDatabase' })
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+          'X-Session-Token': String(session.token || '')
+        },
+        body: JSON.stringify({ action: 'resetCleanDatabase', token: session.token })
       });
       const data = await gasRes.json();
       return makeJsonResponse(data, 200);
@@ -347,7 +414,7 @@ const showToast = (message, type = 'info') => {
   if (type === 'success') icon = '✅';
   if (type === 'error') icon = '❌';
   if (type === 'warning') icon = '⚠️';
-  toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+  toast.innerHTML = html`<span>${icon}</span> <span>${message}</span>`;
   container.appendChild(toast);
   setTimeout(() => {
     toast.style.opacity = '0';
@@ -359,18 +426,48 @@ const showToast = (message, type = 'info') => {
 // Authentication Gate & Session Management
 // ==========================================
 const initAuthSession = () => {
-  const savedUserStr = localStorage.getItem('tertib_disiplin_auth_user');
   const authScreen = document.getElementById('auth-gate-screen');
+  const SM = window.SecurityUtils ? SecurityUtils.SessionManager : null;
 
-  if (savedUserStr) {
-    try {
-      const user = JSON.parse(savedUserStr);
-      AppState.currentUser = user;
-      setCurrentUser(user);
+  // Prioritas: sesi baru (sessionStorage + token + expiry).
+  if (SM) {
+    const session = SM.get();
+    if (session && session.user) {
+      AppState.currentUser = session.user;
+      applyCurrentUserUI(session.user);
       if (authScreen) authScreen.classList.add('hidden');
       return true;
-    } catch (e) {
+    }
+    // Migrasi sekali jalan: sesi lama (localStorage tanpa token) diangkat
+    // ke SessionManager agar fitur pengguna tidak terputus setelah update.
+    const savedUserStr = localStorage.getItem('tertib_disiplin_auth_user');
+    if (savedUserStr) {
+      try {
+        const user = JSON.parse(savedUserStr);
+        if (user && user.name) {
+          SM.create(user);
+          AppState.currentUser = user;
+          applyCurrentUserUI(user);
+          if (authScreen) authScreen.classList.add('hidden');
+          return true;
+        }
+      } catch (e) { /* data rusak: dibersihkan di bawah */ }
       localStorage.removeItem('tertib_disiplin_auth_user');
+    }
+    SM.clear();
+  } else {
+    // Fallback jika security.js gagal dimuat (pertahankan perilaku lama).
+    const savedUserStr = localStorage.getItem('tertib_disiplin_auth_user');
+    if (savedUserStr) {
+      try {
+        const user = JSON.parse(savedUserStr);
+        AppState.currentUser = user;
+        applyCurrentUserUI(user);
+        if (authScreen) authScreen.classList.add('hidden');
+        return true;
+      } catch (e) {
+        localStorage.removeItem('tertib_disiplin_auth_user');
+      }
     }
   }
 
@@ -421,6 +518,15 @@ const togglePasswordVisibility = (fieldId, btn) => {
 
 const handleAuthLogin = async (e) => {
   e.preventDefault();
+  const SM = window.SecurityUtils ? SecurityUtils.SessionManager : null;
+
+  // Rate-limiting login di sisi klien (defense-in-depth): kunci 5 menit
+  // setelah 5x gagal, untuk memperlambat brute-force.
+  if (SM && SM.isLoginLocked()) {
+    showToast(`Terlalu banyak percobaan gagal. Coba lagi dalam ${SM.loginLockRemainingSeconds()} detik.`, 'error');
+    return;
+  }
+
   const ident = document.getElementById('login-identifier').value.trim();
   const pwd = document.getElementById('login-password').value.trim();
   const submitBtn = document.getElementById('btn-login-submit');
@@ -437,6 +543,7 @@ const handleAuthLogin = async (e) => {
     const data = await res.json();
 
     if (res.ok && data.status === 'success') {
+      if (SM) SM.resetLoginRate();
       setCurrentUser(data.user);
       document.getElementById('auth-gate-screen').classList.add('hidden');
       showToast(data.message, 'success');
@@ -459,9 +566,11 @@ const handleAuthLogin = async (e) => {
       await loadPayslips();
       await loadKpiSummary();
     } else {
+      if (SM) SM.recordFailedLogin();
       showToast(data.detail || 'Login gagal. Periksa kembali NIP/Email dan password Anda.', 'error');
     }
   } catch (err) {
+    if (SM) SM.recordFailedLogin();
     showToast('Terjadi kesalahan koneksi saat login.', 'error');
   } finally {
     submitBtn.disabled = false;
@@ -483,12 +592,21 @@ const handleAuthRegister = async (e) => {
   const pin_code = document.getElementById('reg-pincode').value.trim();
   const submitBtn = document.getElementById('btn-register-submit');
 
-  if (password.length < 6) {
+  // SECURITY: validasi kekuatan password (min. 8 karakter, huruf + angka,
+  // bukan password umum) — memanfaatkan SecurityUtils jika tersedia.
+  if (window.SecurityUtils) {
+    const pwdErr = SecurityUtils.validatePasswordStrength(password);
+    if (pwdErr) { showToast(pwdErr, 'warning'); return; }
+  } else if (password.length < 6) {
     showToast('Password minimal 6 karakter!', 'warning');
     return;
   }
   if (pin_code.length !== 6 || isNaN(pin_code)) {
     showToast('PIN harus berupa 6 digit angka!', 'warning');
+    return;
+  }
+  if (/^(\d)\1{5}$/.test(pin_code) || pin_code === '123456') {
+    showToast('PIN terlalu mudah ditebak. Gunakan kombinasi 6 digit lain.', 'warning');
     return;
   }
 
@@ -540,17 +658,18 @@ const syncRegisterDivisions = (type) => {
   const opsDivs = ["SPV", "Head Kitchen", "Head Bar", "Kasir", "Server", "Kitchen", "Bar", "PA", "CS"];
 
   const list = (type === 'Management') ? mgmtDivs : opsDivs;
-  divSelect.innerHTML = list.map(d => `<option value="${d}">${d}</option>`).join('');
+  divSelect.innerHTML = list.map(d => html`<option value="${d}">${d}</option>`).join('');
 };
 
 const populateRegisterOutlets = () => {
   const outSelect = document.getElementById('reg-outlet');
   if (!outSelect || !AppState.outlets || AppState.outlets.length === 0) return;
-  outSelect.innerHTML = AppState.outlets.map(o => `<option value="${o.id}">${o.name}</option>`).join('');
+  outSelect.innerHTML = raw(AppState.outlets.map(o => html`<option value="${o.id}">${o.name}</option>`).join(''));
 };
 
 const logoutUser = () => {
   if (!confirm('Apakah Anda yakin ingin keluar (Logout) dari TERTIB DISIPLIN?')) return;
+  if (window.SecurityUtils) SecurityUtils.SessionManager.clear();
   localStorage.removeItem('tertib_disiplin_auth_user');
   AppState.currentUser = null;
   const authScreen = document.getElementById('auth-gate-screen');
@@ -782,16 +901,29 @@ const switchDashboardMode = (mode) => {
   if (window.feather) feather.replace();
 };
 
-const setCurrentUser = (user) => {
+const applyCurrentUserUI = (user) => {
   if (!user) return;
-  AppState.currentUser = user;
   const nameEl = document.getElementById('current-user-name');
   const roleEl = document.getElementById('current-user-role');
   const avatarEl = document.getElementById('current-user-avatar');
   if (nameEl) nameEl.textContent = user.name;
   if (roleEl) roleEl.textContent = `${user.role} (${user.division})`;
-  if (avatarEl) avatarEl.src = user.avatar_url || 'icons/logo.png';
-  localStorage.setItem('tertib_disiplin_auth_user', JSON.stringify(user));
+  if (avatarEl) avatarEl.src = safeImageSrc(user.avatar_url) || 'icons/logo.png';
+};
+
+const setCurrentUser = (user) => {
+  if (!user) return;
+  AppState.currentUser = user;
+  applyCurrentUserUI(user);
+  // SECURITY: sesi disimpan via SessionManager (sessionStorage + token + expiry).
+  // Field password/PIN dibuang sebelum persistensi.
+  if (window.SecurityUtils) {
+    SecurityUtils.SessionManager.create(user);
+  } else {
+    const safeUser = Object.assign({}, user);
+    delete safeUser.password; delete safeUser.pin_code; delete safeUser.pincode;
+    localStorage.setItem('tertib_disiplin_auth_user', JSON.stringify(safeUser));
+  }
 };
 
 // Load Outlets from API
@@ -805,10 +937,10 @@ const loadOutlets = async () => {
     const pSelect = document.getElementById('presensi-outlet-select');
     const rSelect = document.getElementById('rep-form-outlet');
     if (pSelect) {
-      pSelect.innerHTML = data.map(o => `<option value="${o.id}">${o.name} (Radius: ${o.radius_meters}m)</option>`).join('');
+      pSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name} (Radius: ${o.radius_meters}m)</option>`).join(''));
     }
     if (rSelect) {
-      rSelect.innerHTML = data.map(o => `<option value="${o.id}">${o.name}</option>`).join('');
+      rSelect.innerHTML = raw(data.map(o => html`<option value="${o.id}">${o.name}</option>`).join(''));
     }
 
     renderOutletsTable();
@@ -904,7 +1036,7 @@ const populateDivisionDropdowns = () => {
   opsDivs.forEach(d => html += `<option value="${d}">${d}</option>`);
   html += '</optgroup>';
 
-  empDivFilter.innerHTML = html;
+  empDivFilter.innerHTML = raw(html);
 };
 
 // ================= CHARTS INITIALIZATION (MATCHING MOCKUP) =================
@@ -1039,15 +1171,16 @@ const renderDashboardReportsStream = (filterStatus = 'All') => {
       statusIcon = 'check-circle';
     }
 
-    const proofBtn = r.proof_file_url ? `
-      <button class="btn-proof-preview" onclick="openLightbox('${r.proof_file_url}', '${r.title} - ${r.reporter_name}')">
+    const proofUrl = safeImageSrc(r.proof_file_url);
+    const proofBtn = proofUrl ? html`
+      <button class="btn-proof-preview" onclick="openLightbox('${jsAttr(proofUrl)}', '${jsAttr(r.title + ' - ' + (r.reporter_name || ''))}')">
         <i data-feather="image" style="width:12px; height:12px;"></i> Bukti Foto
       </button>
     ` : '';
 
-    return `
+    return html`
       <div class="stream-item-row">
-        <img src="https://images.unsplash.com/photo-1534528741775?w=100&auto=format&fit=crop&q=80" class="stream-avatar" alt="Avatar">
+        <img src="${safeImageSrc(r.avatar_url) || 'https://images.unsplash.com/photo-1534528741775?w=100&auto=format&fit=crop&q=80'}" class="stream-avatar" alt="Avatar">
         <div class="stream-author-outlet">
           <h5>${r.reporter_name}</h5>
           <p>${r.outlet_name || 'Outlet Pusat'}</p>
@@ -1119,7 +1252,7 @@ const renderStaffRatingsCards = (staffList) => {
     `;
   }).join('');
 
-  if (container) container.innerHTML = html;
+  if (container) container.innerHTML = raw(html);
   if (kpiLeader) kpiLeader.innerHTML = html;
   if (window.feather) feather.replace();
 };
@@ -1150,15 +1283,16 @@ const renderDailyReportBoard = () => {
   document.getElementById('badge-pending-reports').textContent = holdItems.length;
 
   const renderCard = (r) => {
-    const proofTag = r.proof_file_url ? `
+    const rProofUrl = safeImageSrc(r.proof_file_url);
+    const proofTag = rProofUrl ? html`
       <div style="margin-top:8px;">
-        <button class="btn-proof-preview" onclick="openLightbox('${r.proof_file_url}', '${r.title}')">
+        <button class="btn-proof-preview" onclick="openLightbox('${jsAttr(rProofUrl)}', '${jsAttr(r.title)}')">
           <i data-feather="check" style="width:12px; height:12px;"></i> Bukti Terlampir
         </button>
       </div>
     ` : '';
 
-    return `
+    return html`
       <div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:14px; box-shadow:var(--shadow-sm);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
           <span style="font-size:10px; font-weight:700; color:#64748b;">${r.report_number}</span>
@@ -1262,7 +1396,7 @@ const submitDailyReportForm = async (e) => {
 
   // STRICT VALIDATION
   if ((status === 'Hold' || status === 'Selesai') && !proofUrl) {
-    alert(`Status "${status}" WAJIB menyertakan bukti file/foto dokumentasi! Harap upload foto bukti terlebih dahulu.`);
+    alert(html`Status "${status}" WAJIB menyertakan bukti file/foto dokumentasi! Harap upload foto bukti terlebih dahulu.`);
     return;
   }
 
@@ -1295,7 +1429,7 @@ const submitDailyReportForm = async (e) => {
     });
     const result = await res.json();
     if (res.ok) {
-      showToast(`Laporan ${result.report_number} berhasil disimpan dengan status ${status}!`, 'success');
+      showToast(html`Laporan ${result.report_number} berhasil disimpan dengan status ${status}!`, 'success');
       closeModal('modal-report');
       await loadDailyReports();
     } else {
@@ -1333,7 +1467,7 @@ const quickUpdateReportStatus = (reportId, newStatus) => {
 
 const updateReportStatusDirect = async (reportId, status, proofUrl, proofNotes, holdReason) => {
   try {
-    const res = await fetch(`/api/daily-reports/${reportId}/status`, {
+    const res = await fetch(html`/api/daily-reports/${reportId}/status`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1345,7 +1479,7 @@ const updateReportStatusDirect = async (reportId, status, proofUrl, proofNotes, 
     });
     const data = await res.json();
     if (res.ok) {
-      showToast(`Status tugas diubah menjadi ${status}!`, 'success');
+      showToast(html`Status tugas diubah menjadi ${status}!`, 'success');
       await loadDailyReports();
     } else {
       alert(data.detail || 'Gagal mengubah status');
@@ -1362,19 +1496,25 @@ const detectDeviceGPS = () => {
       (pos) => {
         AppState.deviceCoordinates = {
           lat: pos.coords.latitude,
-          lon: pos.coords.longitude
+          lon: pos.coords.longitude,
+          accuracy: pos.coords.accuracy || null,   // meter — utk validasi server
+          capturedAt: Date.now()                   // timestamp — anti replay/spoof
         };
         checkGpsDistance();
       },
       (err) => {
-        console.warn('Geolocation permission not granted, using simulated outlet radius');
-        // Fallback: place user within 18m of Outlet Pusat Sudirman
-        AppState.deviceCoordinates = {
-          lat: -6.20885,
-          lon: 106.84565
-        };
-        checkGpsDistance();
-      }
+        // SECURITY: tidak lagi memakai koordinat simulasi (bypass geofence).
+        // Tanpa GPS nyata, presensi online tidak divalidasi & ditolak.
+        console.warn('Geolocation unavailable:', err && err.message);
+        AppState.deviceCoordinates = null;
+        const banner = document.getElementById('geofence-status-banner');
+        const text = document.getElementById('geofence-text');
+        if (banner && text) {
+          banner.className = 'geofence-alert geofence-invalid';
+          text.innerHTML = '<strong>Lokasi tidak tersedia.</strong> Aktifkan izin GPS/lokasi pada browser untuk melakukan presensi.';
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
   }
 };
@@ -1432,15 +1572,22 @@ const checkGpsDistance = () => {
   const outlet = AppState.outlets.find(o => o.id === outletSelect.value) || AppState.outlets[0];
   if (!outlet) return;
 
+  // SECURITY: tanpa koordinat GPS nyata, jangan tampilkan status "valid".
+  if (!AppState.deviceCoordinates) {
+    banner.className = 'geofence-alert geofence-invalid';
+    if (text) text.innerHTML = '<strong>Lokasi belum terdeteksi.</strong> Izinkan akses GPS untuk memvalidasi presensi.';
+    return;
+  }
+
   const dist = calculateHaversine(AppState.deviceCoordinates.lat, AppState.deviceCoordinates.lon, outlet.lat, outlet.lon);
   const isValid = dist <= outlet.radius_meters;
 
   if (isValid) {
     banner.className = 'geofence-alert geofence-valid';
-    text.innerHTML = `<strong>Tervalidasi di Lokasi:</strong> ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m) - <strong>Valid Untuk Presensi</strong>`;
+    text.innerHTML = html`<strong>Tervalidasi di Lokasi:</strong> ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m) - <strong>Valid Untuk Presensi</strong>`;
   } else {
     banner.className = 'geofence-alert geofence-invalid';
-    text.innerHTML = `<strong>Di Luar Radius:</strong> Anda berada ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m). <em>Presensi online ditolak kecuali dalam radius outlet.</em>`;
+    text.innerHTML = html`<strong>Di Luar Radius:</strong> Anda berada ${dist} meter dari ${outlet.name} (Batas Radius: ${outlet.radius_meters}m). <em>Presensi online ditolak kecuali dalam radius outlet.</em>`;
   }
 };
 
@@ -1455,12 +1602,15 @@ const captureSelfieSnapshot = () => {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-  // Stamp current time & GPS
+  // Stamp current time & GPS (guard: deviceCoordinates bisa null bila GPS ditolak)
   ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
   ctx.fillRect(10, canvas.height - 40, canvas.width - 20, 30);
   ctx.fillStyle = '#ffffff';
   ctx.font = '12px sans-serif';
-  ctx.fillText(`GPS: ${AppState.deviceCoordinates.lat.toFixed(4)}, ${AppState.deviceCoordinates.lon.toFixed(4)} | ${new Date().toLocaleString('id-ID')}`, 20, canvas.height - 20);
+  const gpsStamp = AppState.deviceCoordinates
+    ? `GPS: ${AppState.deviceCoordinates.lat.toFixed(4)}, ${AppState.deviceCoordinates.lon.toFixed(4)}`
+    : 'GPS: tidak tersedia';
+  ctx.fillText(`${gpsStamp} | ${new Date().toLocaleString('id-ID')}`, 20, canvas.height - 20);
 
   return canvas.toDataURL('image/jpeg', 0.85);
 };
@@ -1469,6 +1619,13 @@ const submitAttendanceCheckIn = async () => {
   const outletId = document.getElementById('presensi-outlet-select').value;
   const shiftName = document.getElementById('presensi-shift-select').value;
   const outlet = AppState.outlets.find(o => o.id === outletId);
+
+  // SECURITY: presensi wajib memakai lokasi GPS nyata (tanpa koordinat simulasi).
+  if (!AppState.deviceCoordinates) {
+    showToast('Lokasi GPS belum terdeteksi. Aktifkan izin lokasi lalu muat ulang.', 'error');
+    detectDeviceGPS();
+    return;
+  }
 
   // Take selfie
   const selfieBase64 = captureSelfieSnapshot();
@@ -1484,6 +1641,8 @@ const submitAttendanceCheckIn = async () => {
         outlet_id: outletId,
         lat: AppState.deviceCoordinates.lat,
         lon: AppState.deviceCoordinates.lon,
+        gps_accuracy: AppState.deviceCoordinates.accuracy,   // utk validasi server
+        gps_captured_at: AppState.deviceCoordinates.capturedAt, // anti replay
         selfie_base64: selfieBase64,
         shift_name: shiftName,
         notes: 'Presensi Selfie Mandiri'
@@ -1521,7 +1680,7 @@ const renderAttendanceTable = (logs) => {
     return `
       <tr>
         <td>
-          <img src="${l.selfie_url}" style="width:40px; height:40px; border-radius:10px; object-fit:cover; cursor:pointer;" onclick="openLightbox('${l.selfie_url}', 'Selfie Presensi: ${l.employee_name}')">
+          <img src="${safeImageSrc(l.selfie_url) || 'icons/logo.png'}" style="width:40px; height:40px; border-radius:10px; object-fit:cover; cursor:pointer;" onclick="openLightbox('${jsAttr(safeImageSrc(l.selfie_url))}', 'Selfie Presensi: ${jsAttr(l.employee_name)}')">
         </td>
         <td>
           <strong>${l.employee_name}</strong>
@@ -1564,8 +1723,8 @@ const renderEmployeesTable = (list) => {
   if (outletFilter !== 'all') filtered = filtered.filter(e => e.outlet_id === outletFilter);
   if (search) filtered = filtered.filter(e => e.name.toLowerCase().includes(search) || e.nip.toLowerCase().includes(search) || e.role.toLowerCase().includes(search));
 
-  tbody.innerHTML = filtered.slice(0, 100).map(e => {
-    return `
+  tbody.innerHTML = raw(filtered.slice(0, 100).map(e => {
+    return html`
       <tr>
         <td>
           <div style="display:flex; align-items:center; gap:10px;">
@@ -1600,7 +1759,7 @@ const renderEmployeesTable = (list) => {
         </td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
 };
 
 const loadEmployeesList = () => {
@@ -1620,14 +1779,14 @@ const openWageScaleModal = () => {
     { grade: 'Grade 7', range: 'Rp 16.000.000 - Rp 25.000.000', daily: 'Rp 120.000 / hari', pos: 'OM (Operations Manager)' }
   ];
 
-  tbody.innerHTML = scales.map(s => `
+  tbody.innerHTML = raw(scales.map(s => html`
     <tr>
       <td><strong>${s.grade}</strong></td>
       <td style="font-weight:700; color:var(--burgundy-primary);">${s.range}</td>
       <td>${s.daily}</td>
       <td>${s.pos}</td>
     </tr>
-  `).join('');
+  `).join(''));
 
   openModal('modal-wage-scale');
 };
@@ -1641,8 +1800,8 @@ const renderPayslipsTable = (slips) => {
   const tbody = document.getElementById('payslips-tbody');
   if (!tbody) return;
 
-  tbody.innerHTML = slips.slice(0, 100).map(s => {
-    return `
+  tbody.innerHTML = raw(slips.slice(0, 100).map(s => {
+    return html`
       <tr>
         <td><strong>${s.slip_number}</strong></td>
         <td>
@@ -1668,7 +1827,7 @@ const renderPayslipsTable = (slips) => {
         </td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
   if (window.feather) feather.replace();
 };
 
@@ -1720,7 +1879,7 @@ const showPayslipContent = (slipId) => {
   if (!slip) return;
 
   const container = document.getElementById('payslip-modal-content');
-  container.innerHTML = `
+  container.innerHTML = html`
     <div class="payslip-sheet">
       <div class="payslip-header-brand">
         <div class="payslip-company-info">
@@ -1883,7 +2042,7 @@ const renderKpiTable = (stats) => {
   const tbody = document.getElementById('kpi-division-tbody');
   if (!tbody) return;
 
-  tbody.innerHTML = stats.map(s => {
+  tbody.innerHTML = raw(stats.map(s => {
     let badgeClass = 'status-selesai';
     let statusText = 'Sangat Memuaskan';
     if (s.avg_kpi < 85) {
@@ -1891,7 +2050,7 @@ const renderKpiTable = (stats) => {
       statusText = 'Perlu Evaluasi';
     }
 
-    return `
+    return html`
       <tr>
         <td><strong>${s.division}</strong></td>
         <td><span style="font-size:11px; color:${s.type === 'Management' ? 'var(--burgundy-primary)' : '#0284c7'}; font-weight:700;">${s.type}</span></td>
@@ -1901,7 +2060,7 @@ const renderKpiTable = (stats) => {
         <td><span class="status-badge-pill ${badgeClass}">${statusText}</span></td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
 };
 
 // ================= CHAT ROOM INTERNAL =================
@@ -1927,9 +2086,9 @@ const renderChatMessages = (messages) => {
   const container = document.getElementById('chat-messages-stream');
   if (!container) return;
 
-  container.innerHTML = messages.map(m => {
+  container.innerHTML = raw(messages.map(m => {
     const isMe = m.sender_id === AppState.currentUser.id;
-    return `
+    return html`
       <div class="chat-message-bubble ${isMe ? 'me' : ''}">
         <div class="chat-bubble-content">
           <div class="chat-sender-info">${m.sender_name} (${m.sender_division})</div>
@@ -1938,7 +2097,7 @@ const renderChatMessages = (messages) => {
         </div>
       </div>
     `;
-  }).join('');
+  }).join(''));
 
   container.scrollTop = container.scrollHeight;
 };
@@ -1986,8 +2145,8 @@ const renderCalendarEvents = (events) => {
   const container = document.getElementById('calendar-events-list');
   if (!container) return;
 
-  container.innerHTML = events.map(ev => {
-    return `
+  container.innerHTML = raw(events.map(ev => {
+    return html`
       <div style="background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:16px; box-shadow:var(--shadow-sm); display:flex; gap:16px; align-items:center;">
         <div style="background:var(--burgundy-soft); color:var(--burgundy-primary); padding:12px; border-radius:12px; text-align:center; min-width:65px;">
           <div style="font-size:18px; font-weight:800;">${ev.date.split('-')[2]}</div>
@@ -2006,7 +2165,7 @@ const renderCalendarEvents = (events) => {
         </button>
       </div>
     `;
-  }).join('');
+  }).join(''));
 
   if (window.feather) feather.replace();
 };
@@ -2043,8 +2202,8 @@ const renderOutletsTable = () => {
   const tbody = document.getElementById('outlets-table-tbody');
   if (!tbody) return;
 
-  tbody.innerHTML = AppState.outlets.map(o => {
-    return `
+  tbody.innerHTML = raw(AppState.outlets.map(o => {
+    return html`
       <tr>
         <td>
           <strong>${o.name}</strong>
@@ -2066,7 +2225,7 @@ const renderOutletsTable = () => {
         </td>
       </tr>
     `;
-  }).join('');
+  }).join(''));
 };
 
 const promptEditOutletRadius = async (outletId, currentRadius) => {
@@ -2146,7 +2305,7 @@ const renderUserSwitchItems = (employees) => {
   const list = document.getElementById('switch-user-list');
   if (!list) return;
 
-  list.innerHTML = employees.slice(0, 40).map(e => `
+  list.innerHTML = raw(employees.slice(0, 40).map(e => html`
     <div style="display:flex; align-items:center; gap:12px; padding:8px 12px; border-radius:10px; background:#f8fafc; cursor:pointer;" onclick="selectSwitchUser('${e.id}')">
       <img src="${e.avatar_url}" style="width:36px; height:36px; border-radius:50%; object-fit:cover;">
       <div style="flex:1;">
@@ -2155,7 +2314,7 @@ const renderUserSwitchItems = (employees) => {
       </div>
       <button class="btn-secondary" style="font-size:10.5px; padding:3px 8px;">Ganti</button>
     </div>
-  `).join('');
+  `).join(''));
 };
 
 const filterUserSwitchList = (query) => {
@@ -2228,7 +2387,7 @@ const loadDatabaseOverview = async () => {
 
     const pathEl = document.getElementById('db-path-display');
     if (pathEl) {
-      pathEl.innerHTML = `Lokasi File Fisik: <code style="background:#f1f5f9; padding:2px 6px; border-radius:4px; font-weight:600; color:var(--burgundy-primary);">${data.db_path}</code>`;
+      pathEl.innerHTML = html`Lokasi File Fisik: <code style="background:#f1f5f9; padding:2px 6px; border-radius:4px; font-weight:600; color:var(--burgundy-primary);">${data.db_path}</code>`;
     }
     const sizeEl = document.getElementById('db-file-size');
     if (sizeEl) sizeEl.textContent = data.file_size_formatted;
@@ -2254,7 +2413,7 @@ const loadDatabaseTableData = async () => {
   const nextBtn = document.getElementById('db-btn-next');
 
   if (!tbody) return;
-  tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#64748b;">⏳ Memuat data tabel <code>${currentTable}</code>...</td></tr>`;
+  tbody.innerHTML = html`<tr><td colspan="10" style="text-align:center; padding:24px; color:#64748b;">⏳ Memuat data tabel <code>${currentTable}</code>...</td></tr>`;
 
   try {
     const url = `/api/database/table-data?table=${encodeURIComponent(currentTable)}&page=${page}&page_size=${pageSize}&search=${encodeURIComponent(search)}`;
@@ -2266,12 +2425,12 @@ const loadDatabaseTableData = async () => {
 
     // Render Table Headers
     if (thead) {
-      thead.innerHTML = `<tr>` + data.columns.map(c => `<th style="white-space:nowrap; background:#f8fafc; color:#475569; padding:10px 14px;">${c}</th>`).join('') + `</tr>`;
+      thead.innerHTML = raw(`<tr>` + data.columns.map(c => html`<th style="white-space:nowrap; background:#f8fafc; color:#475569; padding:10px 14px;">${c}</th>`).join('') + `</tr>`);
     }
 
     // Render Table Rows
     if (data.rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="${data.columns.length}" style="text-align:center; padding:24px; color:#94a3b8;">Tidak ada data yang cocok dengan kriteria pencarian.</td></tr>`;
+      tbody.innerHTML = html`<tr><td colspan="${data.columns.length}" style="text-align:center; padding:24px; color:#94a3b8;">Tidak ada data yang cocok dengan kriteria pencarian.</td></tr>`;
     } else {
       tbody.innerHTML = data.rows.map(row => {
         return `<tr>` + data.columns.map(c => {
@@ -2300,7 +2459,7 @@ const loadDatabaseTableData = async () => {
 
   } catch (err) {
     console.error('Error loadDatabaseTableData:', err);
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:24px; color:#ef4444;">❌ Terjadi kesalahan: ${err.message}</td></tr>`;
+    tbody.innerHTML = html`<tr><td colspan="10" style="text-align:center; padding:24px; color:#ef4444;">❌ Terjadi kesalahan: ${err.message}</td></tr>`;
   }
 };
 

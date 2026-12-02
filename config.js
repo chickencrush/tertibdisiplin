@@ -8,8 +8,15 @@
  */
 
 window.APP_CONFIG = {
-  // Masukkan URL Google Apps Script Web App Anda di sini (akhiran /exec):
-  // Contoh: "https://script.google.com/macros/s/AKfycbx.../exec"
+  // ========================================================================
+  // PENTING (KEAMANAN): URL Web App Google Apps Script bersifat PUBLIK dan
+  // dapat disalahgunakan siapa pun yang membuka source halaman. Jangan menaruh
+  // kredensial/rahasia apa pun di file ini. Selalu deploy backend dengan:
+  //  - Validasi token sesi (Authorization: Bearer) pada semua aksi tulis,
+  //  - Role check (admin/management) untuk endpoint sensitif (reset DB, payroll),
+  //  - Rate limiting per user/IP.
+  // Idealnya URL disuntikkan dari server/environment, bukan di-commit ke repo.
+  // ========================================================================
   GAS_WEBAPP_URL: "https://script.google.com/macros/s/AKfycbw_8hZ8MTeXQtEWaIYGkr83m9H1icf56m_0g_Rv_PzP--OE-kqluosg_xtYxAR6kJk/exec",
 
   // Konfigurasi Brand & Identitas
