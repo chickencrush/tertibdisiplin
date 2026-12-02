@@ -47,12 +47,42 @@ const html = (strings, ...values) => {
 };
 const esc = _escHTML;
 
+/**
+ * Escape nilai untuk disisipkan di dalam string literal JS pada atribut
+ * onclick="..." (mitigasi JavaScript injection via data dinamis).
+ * Batasi panjang agar tidak ada DoS lewat data ekstrem.
+ */
+const jsAttr = (v) => String(v ?? '').slice(0, 200)
+  .replace(/\\/g, '\\\\')
+  .replace(/'/g, "\\'")
+  .replace(/"/g, '&quot;')
+  .replace(/</g, '\\u003c')
+  .replace(/>/g, '\\u003e')
+  .replace(/\n/g, '\\n')
+  .replace(/\r/g, '');
+
+/** Sanitasi URL gambar: hanya http(s), data:image, atau path relatif. Blokir javascript:. */
+const safeImageSrc = (u) => {
+  const s = String(u ?? '').trim();
+  if (!s) return '';
+  if (/^(https?:\/\/|\/|\.{1,2}\/)/i.test(s)) return s;
+  if (/^data:image\/(png|jpe?g|webp|gif);/i.test(s)) return s;
+  return '';
+};
+
 // ============================================================================
 // UNIVERSAL API ADAPTER: GOOGLE APPS SCRIPT (SHEETS & DRIVE) + LOCAL FALLBACK
 // ============================================================================
 const originalFetch = window.fetch.bind(window);
 
 window.fetch = async function(url, options = {}) {
+  // SECURITY: tempelkan token sesi (Bearer) ke SEMUA request /api/* sehingga
+  // backend Apps Script dapat melakukan validasi sesi & role server-side.
+  if (typeof url === 'string' && url.startsWith('/api/') && window.SecurityUtils) {
+    options = Object.assign({}, options);
+    options.headers = SecurityUtils.SessionManager.authHeaders(options.headers || {});
+  }
+
   // Gunakan fetch lokal biasa jika URL bukan API atau konfigurasi Google Apps Script belum diset
   if (!window.APP_CONFIG || !window.APP_CONFIG.isGoogleBackendActive || typeof url !== 'string' || !url.startsWith('/api/')) {
     return originalFetch(url, options);
@@ -337,10 +367,21 @@ window.fetch = async function(url, options = {}) {
       }, 200);
     }
     if (url === '/api/database/reset' && method === 'POST') {
+      // SECURITY: reset database adalah aksi destruktif. Wajib sesi aktif
+      // DAN role admin/management — ditolak total di sisi klien jika tidak memenuhi.
+      const session = window.SecurityUtils ? SecurityUtils.SessionManager.get() : null;
+      const user = session && session.user;
+      const isPrivileged = user && (user.role === 'Admin' || user.type === 'Management');
+      if (!session || !isPrivileged) {
+        return makeJsonResponse({ detail: 'Akses ditolak: sesi tidak valid atau bukan akun Admin/Management.' }, 403);
+      }
       const gasRes = await originalFetch(gasUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'resetCleanDatabase' })
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+          'X-Session-Token': String(session.token || '')
+        },
+        body: JSON.stringify({ action: 'resetCleanDatabase', token: session.token })
       });
       const data = await gasRes.json();
       return makeJsonResponse(data, 200);

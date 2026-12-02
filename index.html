@@ -27,11 +27,15 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-  <!-- Chart.js for Interactive Charts (versi di-pin untuk supply-chain integrity) -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Chart.js for Interactive Charts (versi di-pin + SRI untuk supply-chain integrity) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"
+          integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4"
+          crossorigin="anonymous"></script>
 
-  <!-- Feather Icons (versi di-pin) -->
-  <script src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.1/dist/feather.min.js"></script>
+  <!-- Feather Icons (versi di-pin + SRI) -->
+  <script src="https://cdn.jsdelivr.net/npm/feather-icons@4.29.1/dist/feather.min.js"
+          integrity="sha384-En/3vVo7Wc+6Ogkkp7OUi5Oc7Zf4c+N/kRP3z7QVcJssy5Ud5MWcAvwWDAEFMga8"
+          crossorigin="anonymous"></script>
 
   <link rel="stylesheet" href="style.css?v=2">
 </head>
@@ -1467,10 +1471,10 @@
 <div class="toast-container" id="toast-container"></div>
 
 <!-- Configuration: Google Apps Script Web App URL -->
-<script src="config.js" onerror="this.onerror=null;this.src='/static/config.js';"></script>
+<script src="config.js"></script>
 <!-- Security Utilities (XSS sanitization, session management) -->
-<script src="security.js" onerror="this.onerror=null;this.src='/static/security.js';"></script>
+<script src="security.js"></script>
 <!-- Main Application Controller -->
-<script src="app.js" onerror="this.onerror=null;this.src='/static/app.js';"></script>
+<script src="app.js"></script>
 </body>
 </html>
