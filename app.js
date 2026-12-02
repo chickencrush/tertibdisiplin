@@ -516,6 +516,12 @@ const SUPER_ADMIN_ROLE = 'SUPER ADMIN';
 const isSuperAdminUser = (user = AppState.currentUser) =>
   !!user && String(user.role || '').trim().toUpperCase() === SUPER_ADMIN_ROLE;
 
+// v111: Role ADMIN — bisa akses semua Daily Report + panel download PPT, tapi
+// BUKAN panel Super Admin (kelola user, master data). Berbeda dgn SUPER ADMIN.
+const ADMIN_ROLE = 'ADMIN';
+const isAdminUser = (user = AppState.currentUser) =>
+  !!user && String(user.role || '').trim().toUpperCase() === ADMIN_ROLE;
+
 // isFullAccess: alias ke isSuperAdminUser (backward compat).
 // Sebelumnya cek FULL_ACCESS_DIVISIONS, sekarang strict role check.
 const isFullAccess = (user = AppState.currentUser) => isSuperAdminUser(user);
@@ -2711,7 +2717,8 @@ const initMockupCharts = () => {
 // division OM/PCD (walau role-nya bukan SUPER ADMIN) diperlakukan sbg dashboard admin & lihat
 // semua data karyawan (reports, attendance, KPI). Inkonsisten dgn v60 strict role check.
 // Setelah fix: BM/HRD/SPV/dll dgn role biasa TIDAK lihat dashboard admin view (hanya data sendiri).
-const isDashboardAdmin = (user = AppState.currentUser) => !!user && (isSuperAdminUser(user) || user.division === 'PCD');
+// v111: isDashboardAdmin sekarang include role ADMIN (bisa lihat semua daily report + PPT panel).
+const isDashboardAdmin = (user = AppState.currentUser) => !!user && (isSuperAdminUser(user) || isAdminUser(user) || user.division === 'PCD');
 
 // Update stat cards berdasarkan data user (pribadi untuk non-admin, semua untuk admin)
 const updateDashboardStats = () => {
@@ -8430,7 +8437,9 @@ window.openEditEmployeeModal = (employeeId) => {
   // v99: Field dari Panel SA — populate field akun & akses
   setVal('dc-edit-nip', emp.nip); // v99: editable (sebelumnya readonly display)
   setVal('dc-edit-email', emp.email);
-  setVal('dc-edit-superrole', String(emp.role || '').toUpperCase() === 'SUPER ADMIN' ? 'SUPER ADMIN' : '');
+  // v111: Deteksi role ADMIN juga utk pre-select dropdown superrole.
+  const empRoleNorm = String(emp.role || '').toUpperCase();
+  setVal('dc-edit-superrole', empRoleNorm === 'SUPER ADMIN' ? 'SUPER ADMIN' : (empRoleNorm === 'ADMIN' ? 'ADMIN' : ''));
   setVal('dc-edit-account-status', emp.account_status || 'Aktif');
   setVal('dc-edit-join-date', emp.join_date || '');
   setVal('dc-edit-leave-adjustment', emp.leave_adjustment || 0);
@@ -8511,12 +8520,14 @@ window.submitEditEmployee = async (e) => {
     tunjangan_bonus: getVal('dc-edit-tunjangan-bonus') === '' ? undefined : Number(getVal('dc-edit-tunjangan-bonus')),
     geofence_exempt: document.getElementById('dc-edit-geofence-exempt')?.checked ? 1 : 0
   };
-  // v99: Handle superrole — kalau SUPER ADMIN, override role jadi 'SUPER ADMIN'
+  // v99 + v111: Handle superrole — kalau SUPER ADMIN/ADMIN, override role jadi nilai tsb.
   const superroleVal = getVal('dc-edit-superrole');
   if (superroleVal === 'SUPER ADMIN') {
     body.role = 'SUPER ADMIN';
-  } else if (superroleVal === '' && String(body.role || '').toUpperCase() === 'SUPER ADMIN') {
-    // Kalau sebelumnya Super Admin, sekarang di-unset → butuh role baru
+  } else if (superroleVal === 'ADMIN') {
+    body.role = 'ADMIN';  // v111: role ADMIN (akses semua Daily Report)
+  } else if (superroleVal === '' && ['SUPER ADMIN', 'ADMIN'].indexOf(String(body.role || '').toUpperCase()) >= 0) {
+    // Kalau sebelumnya Super Admin / Admin, sekarang di-unset → butuh role baru
     // Pakai role dari dc-edit-role field (karyawan biasa)
     body.role = getVal('dc-edit-role') || 'Karyawan';
   }
@@ -8629,8 +8640,9 @@ window.dcSyncDivisions = () => {
   if (list.indexOf(currentVal) >= 0) divSel.value = currentVal;
 };
 
-// v99: Sync role field berdasarkan superrole (dari Panel SA)
+// v99 + v111: Sync role field berdasarkan superrole (dari Panel SA / DC)
 // Kalau superrole = SUPER ADMIN → role field readonly & set ke "SUPER ADMIN"
+// Kalau superrole = ADMIN → role field readonly & set ke "ADMIN" (v111)
 // Kalau superrole = "" → role field editable (karyawan biasa)
 window.dcSyncRoleField = () => {
   const srSel = document.getElementById('dc-edit-superrole');
@@ -8641,12 +8653,17 @@ window.dcSyncRoleField = () => {
     roleInput.readOnly = true;
     roleInput.style.background = '#f1f5f9';
     roleInput.style.color = '#64748b';
+  } else if (srSel.value === 'ADMIN') {
+    roleInput.value = 'ADMIN';
+    roleInput.readOnly = true;
+    roleInput.style.background = '#f1f5f9';
+    roleInput.style.color = '#64748b';
   } else {
     roleInput.readOnly = false;
     roleInput.style.background = '';
     roleInput.style.color = '';
-    // Kalau sebelumnya "SUPER ADMIN", clear supaya user input role baru
-    if (String(roleInput.value || '').toUpperCase() === 'SUPER ADMIN') {
+    // Kalau sebelumnya "SUPER ADMIN" atau "ADMIN", clear supaya user input role baru
+    if (['SUPER ADMIN', 'ADMIN'].indexOf(String(roleInput.value || '').toUpperCase()) >= 0) {
       roleInput.value = '';
     }
   }
