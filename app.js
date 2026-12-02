@@ -426,18 +426,48 @@ const showToast = (message, type = 'info') => {
 // Authentication Gate & Session Management
 // ==========================================
 const initAuthSession = () => {
-  const savedUserStr = localStorage.getItem('tertib_disiplin_auth_user');
   const authScreen = document.getElementById('auth-gate-screen');
+  const SM = window.SecurityUtils ? SecurityUtils.SessionManager : null;
 
-  if (savedUserStr) {
-    try {
-      const user = JSON.parse(savedUserStr);
-      AppState.currentUser = user;
-      setCurrentUser(user);
+  // Prioritas: sesi baru (sessionStorage + token + expiry).
+  if (SM) {
+    const session = SM.get();
+    if (session && session.user) {
+      AppState.currentUser = session.user;
+      applyCurrentUserUI(session.user);
       if (authScreen) authScreen.classList.add('hidden');
       return true;
-    } catch (e) {
+    }
+    // Migrasi sekali jalan: sesi lama (localStorage tanpa token) diangkat
+    // ke SessionManager agar fitur pengguna tidak terputus setelah update.
+    const savedUserStr = localStorage.getItem('tertib_disiplin_auth_user');
+    if (savedUserStr) {
+      try {
+        const user = JSON.parse(savedUserStr);
+        if (user && user.name) {
+          SM.create(user);
+          AppState.currentUser = user;
+          applyCurrentUserUI(user);
+          if (authScreen) authScreen.classList.add('hidden');
+          return true;
+        }
+      } catch (e) { /* data rusak: dibersihkan di bawah */ }
       localStorage.removeItem('tertib_disiplin_auth_user');
+    }
+    SM.clear();
+  } else {
+    // Fallback jika security.js gagal dimuat (pertahankan perilaku lama).
+    const savedUserStr = localStorage.getItem('tertib_disiplin_auth_user');
+    if (savedUserStr) {
+      try {
+        const user = JSON.parse(savedUserStr);
+        AppState.currentUser = user;
+        applyCurrentUserUI(user);
+        if (authScreen) authScreen.classList.add('hidden');
+        return true;
+      } catch (e) {
+        localStorage.removeItem('tertib_disiplin_auth_user');
+      }
     }
   }
 
@@ -488,6 +518,15 @@ const togglePasswordVisibility = (fieldId, btn) => {
 
 const handleAuthLogin = async (e) => {
   e.preventDefault();
+  const SM = window.SecurityUtils ? SecurityUtils.SessionManager : null;
+
+  // Rate-limiting login di sisi klien (defense-in-depth): kunci 5 menit
+  // setelah 5x gagal, untuk memperlambat brute-force.
+  if (SM && SM.isLoginLocked()) {
+    showToast(`Terlalu banyak percobaan gagal. Coba lagi dalam ${SM.loginLockRemainingSeconds()} detik.`, 'error');
+    return;
+  }
+
   const ident = document.getElementById('login-identifier').value.trim();
   const pwd = document.getElementById('login-password').value.trim();
   const submitBtn = document.getElementById('btn-login-submit');
@@ -504,6 +543,7 @@ const handleAuthLogin = async (e) => {
     const data = await res.json();
 
     if (res.ok && data.status === 'success') {
+      if (SM) SM.resetLoginRate();
       setCurrentUser(data.user);
       document.getElementById('auth-gate-screen').classList.add('hidden');
       showToast(data.message, 'success');
@@ -526,9 +566,11 @@ const handleAuthLogin = async (e) => {
       await loadPayslips();
       await loadKpiSummary();
     } else {
+      if (SM) SM.recordFailedLogin();
       showToast(data.detail || 'Login gagal. Periksa kembali NIP/Email dan password Anda.', 'error');
     }
   } catch (err) {
+    if (SM) SM.recordFailedLogin();
     showToast('Terjadi kesalahan koneksi saat login.', 'error');
   } finally {
     submitBtn.disabled = false;
@@ -550,12 +592,21 @@ const handleAuthRegister = async (e) => {
   const pin_code = document.getElementById('reg-pincode').value.trim();
   const submitBtn = document.getElementById('btn-register-submit');
 
-  if (password.length < 6) {
+  // SECURITY: validasi kekuatan password (min. 8 karakter, huruf + angka,
+  // bukan password umum) — memanfaatkan SecurityUtils jika tersedia.
+  if (window.SecurityUtils) {
+    const pwdErr = SecurityUtils.validatePasswordStrength(password);
+    if (pwdErr) { showToast(pwdErr, 'warning'); return; }
+  } else if (password.length < 6) {
     showToast('Password minimal 6 karakter!', 'warning');
     return;
   }
   if (pin_code.length !== 6 || isNaN(pin_code)) {
     showToast('PIN harus berupa 6 digit angka!', 'warning');
+    return;
+  }
+  if (/^(\d)\1{5}$/.test(pin_code) || pin_code === '123456') {
+    showToast('PIN terlalu mudah ditebak. Gunakan kombinasi 6 digit lain.', 'warning');
     return;
   }
 
@@ -618,6 +669,7 @@ const populateRegisterOutlets = () => {
 
 const logoutUser = () => {
   if (!confirm('Apakah Anda yakin ingin keluar (Logout) dari TERTIB DISIPLIN?')) return;
+  if (window.SecurityUtils) SecurityUtils.SessionManager.clear();
   localStorage.removeItem('tertib_disiplin_auth_user');
   AppState.currentUser = null;
   const authScreen = document.getElementById('auth-gate-screen');
@@ -849,16 +901,29 @@ const switchDashboardMode = (mode) => {
   if (window.feather) feather.replace();
 };
 
-const setCurrentUser = (user) => {
+const applyCurrentUserUI = (user) => {
   if (!user) return;
-  AppState.currentUser = user;
   const nameEl = document.getElementById('current-user-name');
   const roleEl = document.getElementById('current-user-role');
   const avatarEl = document.getElementById('current-user-avatar');
   if (nameEl) nameEl.textContent = user.name;
   if (roleEl) roleEl.textContent = `${user.role} (${user.division})`;
-  if (avatarEl) avatarEl.src = user.avatar_url || 'icons/logo.png';
-  localStorage.setItem('tertib_disiplin_auth_user', JSON.stringify(user));
+  if (avatarEl) avatarEl.src = safeImageSrc(user.avatar_url) || 'icons/logo.png';
+};
+
+const setCurrentUser = (user) => {
+  if (!user) return;
+  AppState.currentUser = user;
+  applyCurrentUserUI(user);
+  // SECURITY: sesi disimpan via SessionManager (sessionStorage + token + expiry).
+  // Field password/PIN dibuang sebelum persistensi.
+  if (window.SecurityUtils) {
+    SecurityUtils.SessionManager.create(user);
+  } else {
+    const safeUser = Object.assign({}, user);
+    delete safeUser.password; delete safeUser.pin_code; delete safeUser.pincode;
+    localStorage.setItem('tertib_disiplin_auth_user', JSON.stringify(safeUser));
+  }
 };
 
 // Load Outlets from API
@@ -1106,15 +1171,16 @@ const renderDashboardReportsStream = (filterStatus = 'All') => {
       statusIcon = 'check-circle';
     }
 
-    const proofBtn = r.proof_file_url ? html`
-      <button class="btn-proof-preview" onclick="openLightbox('${r.proof_file_url}', '${r.title} - ${r.reporter_name}')">
+    const proofUrl = safeImageSrc(r.proof_file_url);
+    const proofBtn = proofUrl ? html`
+      <button class="btn-proof-preview" onclick="openLightbox('${jsAttr(proofUrl)}', '${jsAttr(r.title + ' - ' + (r.reporter_name || ''))}')">
         <i data-feather="image" style="width:12px; height:12px;"></i> Bukti Foto
       </button>
     ` : '';
 
     return html`
       <div class="stream-item-row">
-        <img src="https://images.unsplash.com/photo-1534528741775?w=100&auto=format&fit=crop&q=80" class="stream-avatar" alt="Avatar">
+        <img src="${safeImageSrc(r.avatar_url) || 'https://images.unsplash.com/photo-1534528741775?w=100&auto=format&fit=crop&q=80'}" class="stream-avatar" alt="Avatar">
         <div class="stream-author-outlet">
           <h5>${r.reporter_name}</h5>
           <p>${r.outlet_name || 'Outlet Pusat'}</p>
@@ -1217,9 +1283,10 @@ const renderDailyReportBoard = () => {
   document.getElementById('badge-pending-reports').textContent = holdItems.length;
 
   const renderCard = (r) => {
-    const proofTag = r.proof_file_url ? html`
+    const rProofUrl = safeImageSrc(r.proof_file_url);
+    const proofTag = rProofUrl ? html`
       <div style="margin-top:8px;">
-        <button class="btn-proof-preview" onclick="openLightbox('${r.proof_file_url}', '${r.title}')">
+        <button class="btn-proof-preview" onclick="openLightbox('${jsAttr(rProofUrl)}', '${jsAttr(r.title)}')">
           <i data-feather="check" style="width:12px; height:12px;"></i> Bukti Terlampir
         </button>
       </div>
@@ -1429,19 +1496,25 @@ const detectDeviceGPS = () => {
       (pos) => {
         AppState.deviceCoordinates = {
           lat: pos.coords.latitude,
-          lon: pos.coords.longitude
+          lon: pos.coords.longitude,
+          accuracy: pos.coords.accuracy || null,   // meter — utk validasi server
+          capturedAt: Date.now()                   // timestamp — anti replay/spoof
         };
         checkGpsDistance();
       },
       (err) => {
-        console.warn('Geolocation permission not granted, using simulated outlet radius');
-        // Fallback: place user within 18m of Outlet Pusat Sudirman
-        AppState.deviceCoordinates = {
-          lat: -6.20885,
-          lon: 106.84565
-        };
-        checkGpsDistance();
-      }
+        // SECURITY: tidak lagi memakai koordinat simulasi (bypass geofence).
+        // Tanpa GPS nyata, presensi online tidak divalidasi & ditolak.
+        console.warn('Geolocation unavailable:', err && err.message);
+        AppState.deviceCoordinates = null;
+        const banner = document.getElementById('geofence-status-banner');
+        const text = document.getElementById('geofence-text');
+        if (banner && text) {
+          banner.className = 'geofence-alert geofence-invalid';
+          text.innerHTML = '<strong>Lokasi tidak tersedia.</strong> Aktifkan izin GPS/lokasi pada browser untuk melakukan presensi.';
+        }
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
   }
 };
@@ -1499,6 +1572,13 @@ const checkGpsDistance = () => {
   const outlet = AppState.outlets.find(o => o.id === outletSelect.value) || AppState.outlets[0];
   if (!outlet) return;
 
+  // SECURITY: tanpa koordinat GPS nyata, jangan tampilkan status "valid".
+  if (!AppState.deviceCoordinates) {
+    banner.className = 'geofence-alert geofence-invalid';
+    if (text) text.innerHTML = '<strong>Lokasi belum terdeteksi.</strong> Izinkan akses GPS untuk memvalidasi presensi.';
+    return;
+  }
+
   const dist = calculateHaversine(AppState.deviceCoordinates.lat, AppState.deviceCoordinates.lon, outlet.lat, outlet.lon);
   const isValid = dist <= outlet.radius_meters;
 
@@ -1522,12 +1602,15 @@ const captureSelfieSnapshot = () => {
   const ctx = canvas.getContext('2d');
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-  // Stamp current time & GPS
+  // Stamp current time & GPS (guard: deviceCoordinates bisa null bila GPS ditolak)
   ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
   ctx.fillRect(10, canvas.height - 40, canvas.width - 20, 30);
   ctx.fillStyle = '#ffffff';
   ctx.font = '12px sans-serif';
-  ctx.fillText(`GPS: ${AppState.deviceCoordinates.lat.toFixed(4)}, ${AppState.deviceCoordinates.lon.toFixed(4)} | ${new Date().toLocaleString('id-ID')}`, 20, canvas.height - 20);
+  const gpsStamp = AppState.deviceCoordinates
+    ? `GPS: ${AppState.deviceCoordinates.lat.toFixed(4)}, ${AppState.deviceCoordinates.lon.toFixed(4)}`
+    : 'GPS: tidak tersedia';
+  ctx.fillText(`${gpsStamp} | ${new Date().toLocaleString('id-ID')}`, 20, canvas.height - 20);
 
   return canvas.toDataURL('image/jpeg', 0.85);
 };
@@ -1536,6 +1619,13 @@ const submitAttendanceCheckIn = async () => {
   const outletId = document.getElementById('presensi-outlet-select').value;
   const shiftName = document.getElementById('presensi-shift-select').value;
   const outlet = AppState.outlets.find(o => o.id === outletId);
+
+  // SECURITY: presensi wajib memakai lokasi GPS nyata (tanpa koordinat simulasi).
+  if (!AppState.deviceCoordinates) {
+    showToast('Lokasi GPS belum terdeteksi. Aktifkan izin lokasi lalu muat ulang.', 'error');
+    detectDeviceGPS();
+    return;
+  }
 
   // Take selfie
   const selfieBase64 = captureSelfieSnapshot();
@@ -1551,6 +1641,8 @@ const submitAttendanceCheckIn = async () => {
         outlet_id: outletId,
         lat: AppState.deviceCoordinates.lat,
         lon: AppState.deviceCoordinates.lon,
+        gps_accuracy: AppState.deviceCoordinates.accuracy,   // utk validasi server
+        gps_captured_at: AppState.deviceCoordinates.capturedAt, // anti replay
         selfie_base64: selfieBase64,
         shift_name: shiftName,
         notes: 'Presensi Selfie Mandiri'
@@ -1588,7 +1680,7 @@ const renderAttendanceTable = (logs) => {
     return `
       <tr>
         <td>
-          <img src="${l.selfie_url}" style="width:40px; height:40px; border-radius:10px; object-fit:cover; cursor:pointer;" onclick="openLightbox('${l.selfie_url}', 'Selfie Presensi: ${l.employee_name}')">
+          <img src="${safeImageSrc(l.selfie_url) || 'icons/logo.png'}" style="width:40px; height:40px; border-radius:10px; object-fit:cover; cursor:pointer;" onclick="openLightbox('${jsAttr(safeImageSrc(l.selfie_url))}', 'Selfie Presensi: ${jsAttr(l.employee_name)}')">
         </td>
         <td>
           <strong>${l.employee_name}</strong>
