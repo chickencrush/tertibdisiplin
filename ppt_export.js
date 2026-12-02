@@ -33,8 +33,8 @@ const PPT_DIVISIONS = [
 
 // Isi checkbox divisi ke panel. Dipanggil saat user buka view daily-report.
 function loadPptDivisionCheckboxes() {
-  // v110.1: Gate — panel PPT hanya untuk admin (SUPER ADMIN atau divisi PCD).
-  // Pakai isDashboardAdmin() dari app.js (sudah ada, definisi: isSuperAdminUser || division==='PCD').
+  // v110.1 + v111: Gate — panel PPT untuk SUPER ADMIN, ADMIN, atau divisi PCD.
+  // Pakai isDashboardAdmin() dari app.js (v111 sudah include role ADMIN).
   // Non-admin: sembunyikan panel sepenuhnya + skip render checkbox.
   const panel = document.querySelector('#view-daily-report .modern-card:last-of-type');
   // Cari panel PPT secara eksplisit (lebih robust daripada :last-of-type)
@@ -43,7 +43,7 @@ function loadPptDivisionCheckboxes() {
 
   const isDashboardAdmin = (typeof window.isDashboardAdmin === 'function')
     ? window.isDashboardAdmin()
-    : (AppState?.currentUser && (String(AppState.currentUser.role || '').toUpperCase() === 'SUPER ADMIN' || AppState.currentUser.division === 'PCD'));
+    : (AppState?.currentUser && (['SUPER ADMIN', 'ADMIN'].indexOf(String(AppState.currentUser.role || '').toUpperCase()) >= 0 || AppState.currentUser.division === 'PCD'));
 
   if (target) {
     target.style.display = isDashboardAdmin ? '' : 'none';
